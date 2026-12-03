@@ -15,17 +15,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY server.py /app/server.py
-COPY mtproto_control.py /app/mtproto_control.py
-COPY updates.py /app/updates.py
-COPY changelog.json /app/changelog.json
-COPY index.html /app/index.html
-COPY config.py /app/config.py
-COPY database.py /app/database.py
-COPY auth.py /app/auth.py
-COPY telemt.py /app/telemt.py
-COPY stats.py /app/stats.py
-COPY settings.py /app/settings.py
-COPY routes.py /app/routes.py
+COPY web/ /app/
+RUN cp /app/control.py /app/mtproto_control.py
 
 CMD ["python3", "/app/server.py"]
