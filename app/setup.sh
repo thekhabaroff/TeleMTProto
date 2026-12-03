@@ -33,8 +33,8 @@ trap cleanup_failed_install EXIT
 if [[ -f /etc/os-release ]]; then
     # shellcheck disable=SC1091
     source /etc/os-release
-    if [[ ${ID:-} != "ubuntu" || ${VERSION_ID:-} != "24.04" ]]; then
-        echo "Нужна Ubuntu 24.04; обнаружена ${PRETTY_NAME:-неизвестная система}." >&2
+    if [[ ${ID:-} != "ubuntu" ]] || [[ ${VERSION_ID:-} != "24.04" && ${VERSION_ID:-} != "26.04" ]]; then
+        echo "Нужна Ubuntu 24.04 или 26.04; обнаружена ${PRETTY_NAME:-неизвестная система}." >&2
         exit 1
     fi
 else
