@@ -1,0 +1,416 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+BASE_DIR="/opt/mtproto"
+SELF="$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")"
+TMP_DIR=""
+
+cleanup() {
+    local result=$?
+    trap - EXIT
+    if [[ -n "$TMP_DIR" && -d "$TMP_DIR" ]]; then
+        rm -rf -- "$TMP_DIR"
+    fi
+    exit "$result"
+}
+trap cleanup EXIT
+
+if [[ ${EUID} -ne 0 ]]; then
+    if command -v sudo >/dev/null 2>&1; then
+        exec sudo "$SELF" "$@"
+    fi
+    echo "Для управления Telemtproto нужны права root." >&2
+    exit 1
+fi
+
+if [[ ! -s "$BASE_DIR/.env" || ! -f "$BASE_DIR/scripts/update.sh" ]]; then
+    echo "Telemtproto не установлен в $BASE_DIR." >&2
+    exit 1
+fi
+
+read_env() {
+    python3 - "$BASE_DIR/.env" "$1" <<'PY'
+from pathlib import Path
+import shlex
+import sys
+
+path, wanted = Path(sys.argv[1]), sys.argv[2]
+for line in path.read_text().splitlines():
+    if not line.strip() or line.lstrip().startswith("#") or "=" not in line:
+        continue
+    key, value = line.split("=", 1)
+    if key.strip() == wanted:
+        parts = shlex.split(value, comments=False, posix=True)
+        print(parts[0] if parts else "")
+        break
+PY
+}
+
+print_help() {
+    cat <<'EOF'
+Управление Telemtproto:
+  mtproto                 открыть меню
+  mtproto status          показать состояние панели и прокси
+  mtproto logs panel      журналы панели
+  mtproto logs telemt     журналы прокси
+  mtproto panel restart   перезапустить только панель
+  mtproto proxy start     включить прокси
+  mtproto proxy stop      выключить Telemt, оставив панель доступной
+  mtproto proxy restart   перезапустить прокси
+  mtproto setup           перегенерировать конфигурацию и запустить сервисы
+  mtproto cert status     показать состояние сертификата Caddy
+  mtproto access          показать root-only ссылку первого входа
+  mtproto update          обновить код панели из master
+  mtproto help            показать эту справку
+EOF
+}
+
+show_status() {
+    local domain port panel_port panel_state telemt_state mask_state health cert
+    domain="$(read_env PANEL_DOMAIN)"
+    port="$(read_env PROXY_PORT)"
+    panel_port="$(read_env PANEL_PORT)"
+    [[ -n "$panel_port" ]] || panel_port=9088
+    panel_state="не установлен"
+    telemt_state="не установлен"
+    mask_state="не установлен"
+    if command -v docker >/dev/null 2>&1; then
+        panel_state="$(docker inspect --format '{{.State.Status}}{{if .State.Health}} / {{.State.Health.Status}}{{end}}' mtproto-panel 2>/dev/null || printf 'не установлен')"
+        telemt_state="$(docker inspect --format '{{.State.Status}}{{if .State.Health}} / {{.State.Health.Status}}{{end}}' telemt 2>/dev/null || printf 'не установлен')"
+        mask_state="$(docker inspect --format '{{.State.Status}}' mtproto-mask 2>/dev/null || printf 'не установлен')"
+    fi
+    health="не отвечает"
+    if command -v curl >/dev/null 2>&1 && curl -fsS --max-time 3 "http://127.0.0.1:${panel_port}/healthz" >/dev/null 2>&1; then
+        health="отвечает"
+    fi
+    printf 'Панель: %s; HTTP health: %s\n' "$panel_state" "$health"
+    printf 'Прокси: %s на %s:%s\n' "$telemt_state" "$domain" "$port"
+    printf 'Caddy-маскировщик: %s\n' "$mask_state"
+    cert="$(timeout 8 openssl s_client -connect "127.0.0.1:${port}" -servername "$domain" -alpn http/1.1 </dev/null 2>/dev/null \
+        | openssl x509 -noout -enddate 2>/dev/null || true)"
+    printf 'Публичный сертификат: %s\n' "${cert:-не получен/не читается}"
+    if command -v ufw >/dev/null 2>&1; then
+        printf 'UFW: %s\n' "$(ufw status 2>/dev/null | sed -n '1p')"
+    fi
+}
+
+show_cert_status() {
+    local domain port info
+    domain="$(read_env SERVER_IP)"
+    port="$(read_env PROXY_PORT)"
+    [[ -n "$port" ]] || port=443
+    info="$(timeout 8 openssl s_client -connect "127.0.0.1:${port}" -servername "$domain" -alpn http/1.1 </dev/null 2>/dev/null \
+        | openssl x509 -noout -subject -issuer -dates 2>/dev/null || true)"
+    if [[ -n "$info" ]]; then
+        printf '%s\n' "$info"
+    else
+        echo "Caddy пока не отдаёт сертификат для $domain:$port."
+        echo "Проверьте: sudo mtproto logs mask"
+        return 1
+    fi
+}
+
+show_logs() {
+    case "${1:-panel}" in
+        panel) docker logs --tail 100 mtproto-panel ;;
+        telemt) docker logs --tail 100 telemt ;;
+        mask) docker logs --tail 100 mtproto-mask ;;
+        *) echo "Выберите журнал: panel, telemt или mask." >&2; return 2 ;;
+    esac
+}
+
+resume_setup() {
+    local panel_port ready=0 domain proxy_port telemt_ready=0 mask_ready=0
+    python3 - "$BASE_DIR" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import server
+env = server.load_env()
+if env.get("WEB_PROXY_MODE") != "caddy":
+    raise SystemExit("Установка ещё не перешла на Caddy; выполните обновление проекта.")
+if not server.apply_runtime_config(env=env, manage_proxy=False):
+    raise SystemExit("Не удалось сгенерировать конфигурацию Telemt и Caddy.")
+PY
+    docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" config --quiet
+    docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" run --rm --no-deps mtproto-mask \
+        caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+    docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" build --pull panel
+    docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" up -d --no-deps panel
+    docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" up -d --force-recreate telemt
+    for _ in $(seq 1 90); do
+        if [[ "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' telemt 2>/dev/null || true)" == "healthy" ]]; then
+            telemt_ready=1
+            break
+        fi
+        sleep 1
+    done
+    if (( telemt_ready == 0 )); then
+        docker logs --tail 100 telemt >&2 || true
+        echo "Telemt не перешёл в рабочее состояние; Caddy не запускался." >&2
+        return 1
+    fi
+    docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" up -d --force-recreate mtproto-mask
+    for _ in $(seq 1 30); do
+        if [[ "$(docker inspect --format '{{.State.Running}}' mtproto-mask 2>/dev/null || true)" == "true" ]]; then
+            mask_ready=1
+            break
+        fi
+        sleep 1
+    done
+    if (( mask_ready == 0 )); then
+        docker logs --tail 100 mtproto-mask >&2 || true
+        echo "Caddy не перешёл в рабочее состояние после готовности Telemt." >&2
+        return 1
+    fi
+    panel_port="$(read_env PANEL_PORT)"
+    [[ "$panel_port" =~ ^[0-9]{1,5}$ ]] || panel_port=9088
+    for _ in $(seq 1 30); do
+        if curl --silent --show-error --fail --max-time 2 "http://127.0.0.1:${panel_port}/healthz" >/dev/null 2>&1; then
+            ready=1
+            break
+        fi
+        sleep 1
+    done
+    if (( ready == 0 )); then
+        docker logs --tail 100 mtproto-panel >&2 || true
+        echo "Панель не ответила на /healthz. Проверьте: sudo mtproto logs panel" >&2
+        return 1
+    fi
+    domain="$(read_env SERVER_IP)"
+    proxy_port="$(read_env PROXY_PORT)"
+    [[ -n "$proxy_port" ]] || proxy_port=443
+    for _ in $(seq 1 240); do
+        if curl --silent --show-error --fail --max-time 5 \
+            --resolve "$domain:$proxy_port:127.0.0.1" "https://$domain:$proxy_port/healthz" >/dev/null 2>&1; then
+            echo "Панель, прокси и Caddy готовы; порт 80 остаётся закрытым."
+            return 0
+        fi
+        sleep 1
+    done
+    docker logs --tail 100 mtproto-mask >&2 || true
+    echo "Caddy не подтвердил HTTPS через TLS-ALPN. DNS-01 не включён." >&2
+    return 1
+}
+
+show_access() {
+    local access_file="/root/mtproto-initial-access.txt"
+    if [[ ! -s "$access_file" || -L "$access_file" ]]; then
+        echo "Файл первичного доступа не найден: $access_file" >&2
+        return 1
+    fi
+    if [[ "$(stat -c '%a' "$access_file")" != "600" ]]; then
+        echo "Файл первичного доступа имеет небезопасные права; доступ не показан." >&2
+        return 1
+    fi
+    cat -- "$access_file"
+}
+
+update_project() (
+    set -Eeuo pipefail
+    exec 8>/run/lock/mtproto-update.lock
+    if ! flock -n 8; then
+        echo "Обновление уже выполняется в другом процессе." >&2
+        exit 1
+    fi
+    local current_commit="" new_commit="" temp_dir="" transaction_marker="$BASE_DIR/.update-in-progress"
+    local expected_setup_env="install -m 0600 \"\$PACKAGE_ROOT/.env\" \"\$BASE_DIR/.env\""
+    local expected_setup_compose="install -m 0644 \"\$PACKAGE_ROOT/compose\" \"\$BASE_DIR/compose\""
+    local expected_update_compose="atomic_install \"\$PACKAGE_ROOT/compose\" \"\$BASE_DIR/compose\" 0644"
+    local forbidden_update_env="atomic_install \"\$PACKAGE_ROOT/.env.example\""
+    if [[ -r "$BASE_DIR/source-commit" ]]; then
+        current_commit="$(tr -d '[:space:]' < "$BASE_DIR/source-commit")"
+    fi
+    temp_dir="$(mktemp -d /tmp/telemtproto-update.XXXXXX)"
+    chmod 0700 "$temp_dir"
+    trap 'rm -rf -- "$temp_dir"' EXIT
+    echo "Получаю текущий master и проверяю архив..."
+    if ! new_commit="$(python3 "$BASE_DIR/scripts/fetch-project.py" --output "$temp_dir/source")"; then
+        exit 1
+    fi
+    if [[ ! -f "$temp_dir/source/Dockerfile" ]] \
+        || [[ ! -f "$temp_dir/source/.dockerignore" ]] \
+        || ! grep -Fq 'image: mtproto-panel:latest' "$temp_dir/source/compose" \
+        || ! grep -Fq 'panel_service_compose' "$temp_dir/source/web/control.py" \
+        || ! grep -Fq 'docker compose' "$temp_dir/source/app/update.sh" \
+        || [[ ! -f "$temp_dir/source/.env" ]] \
+        || [[ ! -f "$temp_dir/source/compose" ]] \
+        || [[ -e "$temp_dir/source/docker-compose.yml" ]] \
+        || [[ -e "$temp_dir/source/.env.example" ]] \
+        || ! grep -Fq '".env"' "$temp_dir/source/app/project.py" \
+        || ! grep -Fq '"Dockerfile"' "$temp_dir/source/app/project.py" \
+        || ! grep -Fq '".dockerignore"' "$temp_dir/source/app/project.py" \
+        || ! grep -Fq "$expected_setup_env" "$temp_dir/source/app/setup.sh" \
+        || ! grep -Fq "$expected_setup_compose" "$temp_dir/source/app/setup.sh" \
+        || ! grep -Fq "$expected_update_compose" "$temp_dir/source/app/update.sh" \
+        || ! grep -Fq 'ghcr.io/telemt/telemt:latest' "$temp_dir/source/compose" \
+        || grep -Fq '".env.example"' "$temp_dir/source/app/project.py" \
+        || grep -Fq "$forbidden_update_env" "$temp_dir/source/app/update.sh"; then
+        echo "В GitHub master ещё не опубликована Docker-версия панели с Dockerfile, .dockerignore и Compose-сервисом panel. Опубликуйте её, затем повторите обновление." >&2
+        exit 1
+    fi
+    if [[ "$new_commit" == "$current_commit" && ! -e "$transaction_marker" && ! -L "$transaction_marker" ]]; then
+        echo "Установлен последний commit master: ${new_commit:0:12}."
+        exit 0
+    fi
+    if [[ -e "$transaction_marker" ]]; then
+        echo "Найден незавершённый update; повторно записываю весь комплект файлов."
+    fi
+    echo "Устанавливаю commit ${new_commit:0:12}; настройки, база и сертификаты сохраняются."
+    if ! "$BASE_DIR/scripts/update.sh" "$temp_dir/source"; then
+        echo "Обновление проекта завершилось ошибкой." >&2
+        exit 1
+    fi
+    echo "Код панели обновлён. Образ Telemt не изменялся."
+)
+
+run_command() {
+    case "${1:-menu}" in
+        menu) return 0 ;;
+        status) show_status ;;
+        logs) show_logs "${2:-panel}" ;;
+        panel)
+            if [[ "${2:-}" == "restart" ]]; then
+                docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" restart panel
+                echo "Панель перезапущена."
+            else
+                echo "Использование: mtproto panel restart" >&2
+                return 2
+            fi
+            ;;
+        proxy)
+            case "${2:-}" in
+                start|stop|restart) python3 "$BASE_DIR/scripts/proxy-control.py" "${2}" ;;
+                *) echo "Использование: mtproto proxy {start|stop|restart}" >&2; return 2 ;;
+            esac
+            ;;
+        setup) resume_setup ;;
+        cert)
+            if [[ "${2:-status}" == "status" ]]; then show_cert_status
+            else echo "Использование: mtproto cert status" >&2; return 2; fi
+            ;;
+        access) show_access ;;
+        update) update_project ;;
+        help|-h|--help) print_help ;;
+        *) print_help >&2; return 2 ;;
+    esac
+}
+
+if [[ "${1:-menu}" != "menu" ]]; then
+    run_command "$@"
+    exit $?
+fi
+
+if [[ ! -r /dev/tty ]]; then
+    print_help
+    echo "Интерактивное меню доступно только в терминале." >&2
+    exit 2
+fi
+if ! exec 3<>/dev/tty 2>/dev/null; then
+    print_help
+    echo "Не удалось открыть управляющий терминал." >&2
+    exit 2
+fi
+
+ORIGINAL_STTY="$(stty -g <&3)"
+restore_terminal() {
+    if [[ -n "${ORIGINAL_STTY:-}" ]]; then
+        stty "$ORIGINAL_STTY" <&3 2>/dev/null || true
+        printf '\033[?25h' >&3 2>/dev/null || true
+    fi
+}
+trap restore_terminal EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+MENU_ITEMS=(
+    "Статус панели, прокси и сертификата"
+    "Журнал панели"
+    "Журнал Telemt"
+    "Перезапустить панель"
+    "Включить прокси"
+    "Выключить прокси, оставить панель включённой"
+    "Продолжить первичную HTTPS-настройку"
+    "Проверить сертификат Caddy"
+    "Обновить код панели из GitHub"
+    "Показать ссылку первого входа"
+)
+MENU_INDEX=0
+
+set_menu_mode() {
+    stty -icanon -echo min 1 time 0 <&3
+    printf '\033[?25l' >&3
+}
+
+pause_for_enter() {
+    restore_terminal
+    printf '\nНажмите Enter, чтобы вернуться в меню...' >&3
+    IFS= read -r _ <&3 || true
+    set_menu_mode
+}
+
+menu_action() {
+    case "$1" in
+        0) show_status ;;
+        1) show_logs panel ;;
+        2) show_logs telemt ;;
+        3) docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" restart panel && echo "Панель перезапущена." ;;
+        4) python3 "$BASE_DIR/scripts/proxy-control.py" start ;;
+        5) python3 "$BASE_DIR/scripts/proxy-control.py" stop ;;
+        6) resume_setup ;;
+        7) show_cert_status ;;
+        8) update_project ;;
+        9) show_access ;;
+    esac
+}
+
+set_menu_mode
+while true; do
+    printf '\033[2J\033[H' >&3
+    printf '\033[1mTelemtproto — управление сервером\033[0m\n\n' >&3
+    for i in "${!MENU_ITEMS[@]}"; do
+        number=$((i + 1))
+        (( i == 9 )) && number=0
+        if (( i == MENU_INDEX )); then
+            printf '  \033[36m> %s. %s\033[0m\n' "$number" "${MENU_ITEMS[$i]}" >&3
+        else
+            printf '    %s. %s\n' "$number" "${MENU_ITEMS[$i]}" >&3
+        fi
+    done
+    printf '\nСтрелки и Enter — выбор; цифра — быстрый выбор; Esc — выход.\n' >&3
+
+    key=""
+    if ! IFS= read -r -s -N 1 -t 1 key <&3; then
+        continue
+    fi
+    case "$key" in
+        $'\x1b')
+            sequence=""
+            if IFS= read -r -s -N 1 -t 0.12 sequence <&3; then
+                case "$sequence" in
+                    '['|'O')
+                        direction=""
+                        IFS= read -r -s -N 1 -t 0.12 direction <&3 || true
+                        case "$direction" in
+                            A) MENU_INDEX=$(((MENU_INDEX + ${#MENU_ITEMS[@]} - 1) % ${#MENU_ITEMS[@]})) ;;
+                            B) MENU_INDEX=$(((MENU_INDEX + 1) % ${#MENU_ITEMS[@]})) ;;
+                        esac
+                        ;;
+                esac
+            else
+                break
+            fi
+            ;;
+        $'\r'|$'\n')
+            restore_terminal
+            printf '\033[2J\033[H'
+            action_result=0
+            menu_action "$MENU_INDEX" || action_result=$?
+            if (( action_result != 0 )); then
+                printf '\nДействие завершилось с ошибкой (код %s).\n' "$action_result"
+            fi
+            pause_for_enter
+            ;;
+        0) MENU_INDEX=9 ;;
+        [1-9]) MENU_INDEX=$((10#$key - 1)) ;;
+    esac
+done

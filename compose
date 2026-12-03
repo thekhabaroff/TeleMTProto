@@ -1,0 +1,71 @@
+services:
+  telemt:
+    image: ghcr.io/telemt/telemt:latest
+    container_name: telemt
+    restart: unless-stopped
+    network_mode: host
+    user: "0:0"
+    command: ["--data-path", "/data", "--run-as-user", "nonroot", "--run-as-group", "nonroot", "/etc/telemt/config.toml"]
+    volumes:
+      - /opt/mtproto/telemt:/etc/telemt:ro
+      - telemt-data:/data
+    healthcheck:
+      test: ["CMD", "/app/telemt", "healthcheck", "/etc/telemt/config.toml", "--mode", "liveness"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    ulimits:
+      nofile:
+        soft: 131072
+        hard: 131072
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  panel:
+    image: mtproto-panel:latest
+    build:
+      context: /opt/mtproto
+      dockerfile: Dockerfile
+    container_name: mtproto-panel
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - /opt/mtproto/.env
+    environment:
+      PANEL_PORT: "${PANEL_PORT:-9088}"
+      MTPROTO_PANEL_CONTAINER: "1"
+      DOCKER_CONFIG: /tmp/docker
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - /opt/mtproto:/opt/mtproto
+      - /var/www/html:/var/www/html
+      - /var/run/docker.sock:/var/run/docker.sock
+    cap_add:
+      - NET_ADMIN
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /run
+      - /var/tmp
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:' + __import__('os').getenv('PANEL_PORT', '9088') + '/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+
+volumes:
+  telemt-data:
+    name: ${TELEMT_DATA_VOLUME:-mtproto-telemt-data}
