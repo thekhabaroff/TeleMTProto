@@ -1,6 +1,10 @@
-/telemt/config.toml
-/data/
-/backups/
+/.env
+/telemt/mtproto.db
+/telemt/mtproto.db-*
+/data/**
+!/data/.gitkeep
+/backups/**
+!/backups/.gitkeep
 /*.db
 /*.db-*
 /var/www/html/mtproto-connect.html
