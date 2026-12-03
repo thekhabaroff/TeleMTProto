@@ -14,8 +14,8 @@ import time
 
 BASE_DIR = Path("/opt/mtproto")
 ENV_FILE = BASE_DIR / ".env"
-COMPOSE_FILE = BASE_DIR / "compose"
-DB_FILE = BASE_DIR / "data" / "mtproto.db"
+COMPOSE_FILE = BASE_DIR / "compose.yaml"
+DB_FILE = BASE_DIR / "telemt" / "mtproto.db"
 BACKUP_DIR = BASE_DIR / "backups"
 SERVICE = "telemt"
 
@@ -197,7 +197,7 @@ def backup_state(label="telemt-update", keep=20):
 
 
 def render_connect_page():
-    script = BASE_DIR / "scripts" / "render-connect-page.sh"
+    script = BASE_DIR / "web" / "page.sh"
     if not script.is_file() or script.is_symlink():
         return CommandResult(1, "", "Не найден генератор страницы подключения")
     return run(["bash", str(script)], timeout=45)

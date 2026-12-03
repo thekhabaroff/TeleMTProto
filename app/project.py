@@ -124,25 +124,19 @@ def safe_extract(archive: Path, output: Path, sha: str) -> None:
         raise FetchError(f"Не удалось безопасно распаковать архив: {exc}") from exc
 
     required = tuple(output / rel for rel in (
-        "README.md", "install.sh", "version",
-        "app/setup.sh", "app/update.sh", "app/mtproto.sh",
-        "app/caddy.sh",
-        "app/proxy.py", "app/project.py",
-        "app/policy.py",
-        "web/connect.sh", "web/page.sh",
-        "compose", "Dockerfile", ".dockerignore", ".env",
-        "web/server.py", "web/control.py", "web/config.py", "web/database.py", "web/auth.py",
-        "web/telemt.py", "web/stats.py", "web/settings.py", "web/routes.py",
-        "web/updates.py", "web/changelog.json", "web/index.html",
+        ".dockerignore", ".env", ".gitignore", "compose.yaml", "Dockerfile",
+        "install.sh", "LICENSE", "README.md", "version",
+        "backups/.gitkeep", "data/.gitkeep", "app/Caddyfile",
+        "app/setup.sh", "app/update.sh", "app/mtproto.sh", "app/caddy.sh",
+        "app/proxy.py", "app/project.py", "app/policy.py",
+        "web/connect.sh", "web/page.sh", "web/server.py", "web/control.py",
+        "web/config.py", "web/database.py", "web/auth.py", "web/telemt.py",
+        "web/stats.py", "web/settings.py", "web/routes.py", "web/updates.py",
+        "web/changelog.json", "web/index.html", "telemt/config.toml",
     ))
     missing = [str(path.relative_to(output)) for path in required if not path.is_file()]
     if missing:
         raise FetchError("В архиве отсутствуют обязательные файлы: " + ", ".join(missing))
-    marker = output / ".source-commit"
-    marker.write_text(sha + "\n", encoding="ascii")
-    os.chmod(marker, 0o600)
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, help="Пустой каталог для распаковки проекта")

@@ -6,9 +6,12 @@ import sys
 from pathlib import Path
 
 BASE_DIR = Path("/opt/mtproto")
-sys.path.insert(0, str(BASE_DIR))
+WEB_DIR = BASE_DIR / "web"
+sys.path.insert(0, str(WEB_DIR))
 
 try:
+    import control
+    sys.modules["mtproto_control"] = control
     import server
 except Exception as exc:
     print(f"Не удалось загрузить контроллер панели: {exc}", file=sys.stderr)

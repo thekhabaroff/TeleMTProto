@@ -15,13 +15,14 @@ PACKAGE_ROOT="$(cd -- "$PACKAGE_ROOT" && pwd)"
 BASE_DIR="/opt/mtproto"
 INSTALL_OWNED=0
 KEEP_PARTIAL=0
+INSTALL_MARKER="/run/mtproto-install-${BASHPID}.state"
 
 cleanup_failed_install() {
     local result=$?
     if (( result != 0 && INSTALL_OWNED == 1 && KEEP_PARTIAL == 0 )) \
-        && [[ -f "$BASE_DIR/.installer-state" && ! -L "$BASE_DIR/.installer-state" ]] \
-        && [[ "$(cat "$BASE_DIR/.installer-state" 2>/dev/null || true)" == "telemtproto-fresh-install-v1" ]]; then
-        if [[ -L /usr/local/bin/mtproto && "$(readlink -- /usr/local/bin/mtproto)" == "$BASE_DIR/scripts/mtproto" ]]; then
+        && [[ -f "$INSTALL_MARKER" && ! -L "$INSTALL_MARKER" ]] \
+        && [[ "$(cat "$INSTALL_MARKER" 2>/dev/null || true)" == "telemtproto-fresh-install-v1" ]]; then
+        if [[ -L /usr/local/bin/mtproto && "$(readlink -- /usr/local/bin/mtproto)" == "$BASE_DIR/app/mtproto.sh" ]]; then
             rm -f -- /usr/local/bin/mtproto
         fi
         rm -rf -- "$BASE_DIR"
@@ -44,12 +45,14 @@ fi
 
 for required in \
     "$PACKAGE_ROOT/README.md" \
+    "$PACKAGE_ROOT/LICENSE" \
     "$PACKAGE_ROOT/install.sh" \
     "$PACKAGE_ROOT/version" \
-    "$PACKAGE_ROOT/compose" \
+    "$PACKAGE_ROOT/compose.yaml" \
     "$PACKAGE_ROOT/Dockerfile" \
     "$PACKAGE_ROOT/.dockerignore" \
     "$PACKAGE_ROOT/.env" \
+    "$PACKAGE_ROOT/.gitignore" \
     "$PACKAGE_ROOT/web/server.py" \
     "$PACKAGE_ROOT/web/control.py" \
     "$PACKAGE_ROOT/web/config.py" \
@@ -63,6 +66,10 @@ for required in \
     "$PACKAGE_ROOT/web/changelog.json" \
     "$PACKAGE_ROOT/web/index.html" \
     "$PACKAGE_ROOT/app/setup.sh" \
+    "$PACKAGE_ROOT/app/Caddyfile" \
+    "$PACKAGE_ROOT/backups/.gitkeep" \
+    "$PACKAGE_ROOT/data/.gitkeep" \
+    "$PACKAGE_ROOT/telemt/config.toml" \
     "$PACKAGE_ROOT/web/connect.sh" \
     "$PACKAGE_ROOT/web/page.sh" \
     "$PACKAGE_ROOT/app/caddy.sh" \
@@ -87,7 +94,7 @@ if [[ -e /usr/local/bin/mtproto && ! -L /usr/local/bin/mtproto ]]; then
 fi
 if [[ -L /usr/local/bin/mtproto ]]; then
     current_target="$(readlink -f -- /usr/local/bin/mtproto || true)"
-    if [[ "$current_target" != "$BASE_DIR/scripts/mtproto" ]]; then
+    if [[ "$current_target" != "$BASE_DIR/app/mtproto.sh" ]]; then
         echo "/usr/local/bin/mtproto уже указывает на другую программу; отказ от изменения." >&2
         exit 1
     fi
@@ -328,30 +335,11 @@ docker compose version >/dev/null
 
 mkdir -m 0755 -- "$BASE_DIR"
 INSTALL_OWNED=1
-printf '%s\n' 'telemtproto-fresh-install-v1' > "$BASE_DIR/.installer-state"
-chmod 0600 "$BASE_DIR/.installer-state"
-install -d -m 0755 "$BASE_DIR/scripts" "$BASE_DIR/telemt" "$BASE_DIR/data" "$BASE_DIR/backups"
+printf '%s\n' 'telemtproto-fresh-install-v1' > "$INSTALL_MARKER"
+chmod 0600 "$INSTALL_MARKER"
+install -d -m 0755 "$BASE_DIR/app" "$BASE_DIR/web" "$BASE_DIR/telemt" "$BASE_DIR/data" "$BASE_DIR/backups"
 install -d -m 0755 /var/www/html
-install -m 0644 "$PACKAGE_ROOT/compose" "$BASE_DIR/compose"
-install -m 0644 "$PACKAGE_ROOT/Dockerfile" "$BASE_DIR/Dockerfile"
-install -m 0644 "$PACKAGE_ROOT/.dockerignore" "$BASE_DIR/.dockerignore"
-install -m 0644 "$PACKAGE_ROOT/web/server.py" "$BASE_DIR/server.py"
-install -m 0644 "$PACKAGE_ROOT/web/control.py" "$BASE_DIR/mtproto_control.py"
-for module in config database auth telemt stats settings routes updates; do
-    install -m 0644 "$PACKAGE_ROOT/web/$module.py" "$BASE_DIR/$module.py"
-done
-install -m 0644 "$PACKAGE_ROOT/web/changelog.json" "$BASE_DIR/changelog.json"
-install -m 0644 "$PACKAGE_ROOT/web/index.html" "$BASE_DIR/index.html"
-install -m 0600 "$PACKAGE_ROOT/.env" "$BASE_DIR/.env"
-install -m 0644 "$PACKAGE_ROOT/version" "$BASE_DIR/version"
-install -m 0644 "$PACKAGE_ROOT/web/connect.sh" "$BASE_DIR/scripts/connect-page-functions.sh"
-install -m 0755 "$PACKAGE_ROOT/web/page.sh" "$BASE_DIR/scripts/render-connect-page.sh"
-install -m 0755 "$PACKAGE_ROOT/app/caddy.sh" "$BASE_DIR/scripts/migrate-caddy.sh"
-install -m 0755 "$PACKAGE_ROOT/app/update.sh" "$BASE_DIR/scripts/update.sh"
-install -m 0755 "$PACKAGE_ROOT/app/mtproto.sh" "$BASE_DIR/scripts/mtproto"
-install -m 0755 "$PACKAGE_ROOT/app/proxy.py" "$BASE_DIR/scripts/proxy-control.py"
-install -m 0755 "$PACKAGE_ROOT/app/project.py" "$BASE_DIR/scripts/fetch-project.py"
-install -m 0755 "$PACKAGE_ROOT/app/policy.py" "$BASE_DIR/scripts/ufw-port-policy.py"
+cp -a -- "$PACKAGE_ROOT/." "$BASE_DIR/"
 
 python3 - "$BASE_DIR/.env" "$DOMAIN" "$PORT" "$EMAIL" <<'PY'
 from pathlib import Path
@@ -376,8 +364,6 @@ updates = {
     "FAKE_DOMAIN": domain,
     "WEB_PROXY_MODE": "caddy",
     "CADDY_ACME_CA": "",
-    "CADDY_DATA_VOLUME": "mtproto-caddy-data",
-    "CADDY_CONFIG_VOLUME": "mtproto-caddy-config",
     "MTPROTO_MASK_HOST": "127.0.0.1",
     "MTPROTO_MASK_PORT": "18443",
     "TELEMT_IMAGE_TAG": "latest",
@@ -412,6 +398,7 @@ updates = {
     "PANEL_COOKIE_NAME": "mtproto_" + secrets.token_hex(8),
     "PANEL_COOKIE_VALUE": secrets.token_urlsafe(32),
     "ACME_EMAIL": email,
+    "PROJECT_COMMIT": os.environ.get("TELEMPROTO_COMMIT", "local-build"),
 }
 expected = {
     "PROXY_PORT", "MTPROTO_LISTEN_PORT", "PROXY_SECRET", "TELEMT_SECRET",
@@ -423,7 +410,7 @@ expected = {
     "PROXY_SHOW_SERVICE_LOGO", "PROXY_BACKGROUND_ENABLED", "PROXY_BACKGROUND_URL", "PROXY_BACKGROUND_MODE",
     "PROXY_APPLY_THEME", "PROXY_THEME", "PROXY_SHOW_DISCORD_LINK", "PROXY_DISCORD_URL",
     "PROXY_SHOW_TELEGRAM_LINK", "PROXY_TELEGRAM_URL", "PROXY_PAGE_LAYOUT", "ACME_EMAIL", "WEB_PROXY_MODE",
-    "CADDY_ACME_CA", "CADDY_DATA_VOLUME", "CADDY_CONFIG_VOLUME",
+    "CADDY_ACME_CA", "PROJECT_COMMIT",
     "MTPROTO_MASK_HOST", "MTPROTO_MASK_PORT", "PANEL_PORT", "PANEL_BIND_ADDRESS", "PANEL_COOKIE_NAME",
     "PANEL_COOKIE_VALUE",
 }
@@ -460,27 +447,28 @@ finally:
     except FileNotFoundError:
         pass
 PY
-chmod 0700 "$BASE_DIR/data" "$BASE_DIR/backups"
+chmod 0700 "$BASE_DIR/data" "$BASE_DIR/backups" "$BASE_DIR/telemt"
 chmod 0600 "$BASE_DIR/.env"
-if [[ -n "${TELEMPROTO_COMMIT:-}" ]]; then
-    install -m 0600 "$PACKAGE_ROOT/.source-commit" "$BASE_DIR/source-commit" 2>/dev/null || printf '%s\n' "$TELEMPROTO_COMMIT" > "$BASE_DIR/source-commit"
-    chmod 0600 "$BASE_DIR/source-commit"
-fi
-ln -sfn "$BASE_DIR/scripts/mtproto" /usr/local/bin/mtproto
+ln -sfn "$BASE_DIR/app/mtproto.sh" /usr/local/bin/mtproto
 
-rm -f -- "$BASE_DIR/.installer-state"
+rm -f -- "$INSTALL_MARKER"
 KEEP_PARTIAL=1
+install -d -m 0700 "$BASE_DIR/data/caddy" "$BASE_DIR/data/caddy-config"
 python3 - "$BASE_DIR" <<'PY'
 import sys
-sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+web = Path(sys.argv[1]) / "web"
+sys.path.insert(0, str(web))
+import control
+sys.modules["mtproto_control"] = control
 import server
 server.init_db()
 if not server.apply_runtime_config(env=server.load_env(), manage_proxy=False):
     raise SystemExit("Не удалось сгенерировать конфигурацию Telemt и Caddy.")
 PY
-docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" config --quiet
-docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" build --pull panel
-docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" up -d --no-deps panel
+docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" config --quiet
+docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" build --pull panel
+docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --no-deps panel
 PANEL_READY=0
 for _ in $(seq 1 30); do
     if curl --silent --show-error --fail --max-time 2 http://127.0.0.1:9088/healthz >/dev/null 2>&1; then
@@ -495,10 +483,10 @@ if (( PANEL_READY == 0 )); then
     exit 1
 fi
 
-docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" pull mtproto-mask
-docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" run --rm --no-deps mtproto-mask \
+docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" pull mtproto-mask
+docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" run --rm --no-deps mtproto-mask \
     caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" up -d --force-recreate telemt
+docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --force-recreate telemt
 
 TELEMT_READY=0
 for _ in $(seq 1 90); do
@@ -516,7 +504,7 @@ if (( TELEMT_READY == 0 )); then
     exit 1
 fi
 
-docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" up -d --force-recreate mtproto-mask
+docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --force-recreate mtproto-mask
 MASK_READY=0
 for _ in $(seq 1 30); do
     if [[ "$(docker inspect --format '{{.State.Running}}' mtproto-mask 2>/dev/null || true)" == "true" ]]; then

@@ -1,9 +1,12 @@
 """Traffic summaries, geolocation, Telegram ping, and statistics cache."""
 import datetime as dt
+import errno
 import ipaddress
 import json
 import math
+import queue
 import re
+import selectors
 import socket
 import threading
 import time
@@ -469,7 +472,7 @@ TELEGRAM_PING_PORT = 443
 
 TELEGRAM_PING_INTERVAL = 30
 
-TELEGRAM_PING_TIMEOUT = 2.0
+TELEGRAM_PING_TIMEOUT = 5.0
 
 TELEGRAM_PING_LOCK = threading.Lock()
 
@@ -489,16 +492,158 @@ def telegram_ping_snapshot():
             "checked_at": safe_int(TELEGRAM_PING.get("checked_at"), 0),
         }
 
+TELEGRAM_CONNECT_STAGGER = 0.25
+
+TELEGRAM_MAX_ADDRESSES = 8
+
+TELEGRAM_DNS_RESOLVE_LOCK = threading.Lock()
+
+def _order_telegram_addresses(addresses):
+    """Interleave IPv4 and IPv6 destinations, preferring the known fast IPv4 path."""
+    by_family = {socket.AF_INET: [], socket.AF_INET6: []}
+    seen = set()
+    for item in addresses:
+        family, socktype, proto, canonname, sockaddr = item
+        if family not in by_family:
+            continue
+        key = (family, socktype, proto, sockaddr)
+        if key in seen:
+            continue
+        seen.add(key)
+        by_family[family].append(item)
+    ordered = []
+    for index in range(max(len(by_family[socket.AF_INET]), len(by_family[socket.AF_INET6]))):
+        if index < len(by_family[socket.AF_INET]):
+            ordered.append(by_family[socket.AF_INET][index])
+        if index < len(by_family[socket.AF_INET6]):
+            ordered.append(by_family[socket.AF_INET6][index])
+    return ordered[:TELEGRAM_MAX_ADDRESSES]
+
+def _resolve_telegram_addresses(deadline):
+    """Resolve in a daemon thread so DNS is covered by the overall ping deadline."""
+    remaining = deadline - time.perf_counter()
+    if remaining <= 0 or not TELEGRAM_DNS_RESOLVE_LOCK.acquire(blocking=False):
+        return []
+    result = queue.Queue(maxsize=1)
+
+    def resolve():
+        try:
+            try:
+                addresses = socket.getaddrinfo(
+                    TELEGRAM_PING_HOST,
+                    TELEGRAM_PING_PORT,
+                    family=socket.AF_UNSPEC,
+                    type=socket.SOCK_STREAM,
+                    proto=socket.IPPROTO_TCP,
+                )
+            except Exception:
+                addresses = []
+            result.put_nowait(addresses)
+        finally:
+            TELEGRAM_DNS_RESOLVE_LOCK.release()
+
+    worker = threading.Thread(target=resolve, daemon=True, name="telegram-ping-dns")
+    try:
+        worker.start()
+        addresses = result.get(timeout=max(0.0, deadline - time.perf_counter()))
+    except (queue.Empty, RuntimeError):
+        if not worker.is_alive():
+            try:
+                TELEGRAM_DNS_RESOLVE_LOCK.release()
+            except RuntimeError:
+                pass
+        return []
+    return _order_telegram_addresses(addresses)
+
+def _happy_eyeballs_tcp_connect(addresses, deadline):
+    """Return on the first successful TCP connect, with one shared time budget."""
+    selector = selectors.DefaultSelector()
+    pending = set()
+    index = 0
+    next_start = time.perf_counter()
+    in_progress = {
+        errno.EINPROGRESS,
+        errno.EWOULDBLOCK,
+        errno.EALREADY,
+        errno.EINTR,
+        errno.EAGAIN,
+    }
+    try:
+        while index < len(addresses) or pending:
+            now = time.perf_counter()
+            remaining = deadline - now
+            if remaining <= 0:
+                break
+
+            if index < len(addresses) and (not pending or now >= next_start):
+                family, socktype, proto, _canonname, sockaddr = addresses[index]
+                index += 1
+                connection = socket.socket(family, socktype, proto)
+                connection.setblocking(False)
+                try:
+                    error = connection.connect_ex(sockaddr)
+                except OSError:
+                    connection.close()
+                    if not pending:
+                        next_start = time.perf_counter()
+                    continue
+                if error in (0, errno.EISCONN):
+                    connection.close()
+                    return True
+                if error not in in_progress:
+                    connection.close()
+                    if not pending:
+                        next_start = time.perf_counter()
+                    continue
+                try:
+                    selector.register(connection, selectors.EVENT_WRITE)
+                except (OSError, ValueError):
+                    connection.close()
+                    if not pending:
+                        next_start = time.perf_counter()
+                    continue
+                pending.add(connection)
+                next_start = time.perf_counter() + TELEGRAM_CONNECT_STAGGER
+                continue
+
+            wait_for = remaining
+            if index < len(addresses) and pending:
+                wait_for = min(wait_for, max(0.0, next_start - now))
+            for key, _events in selector.select(wait_for):
+                connection = key.fileobj
+                try:
+                    selector.unregister(connection)
+                except (KeyError, ValueError):
+                    pass
+                pending.discard(connection)
+                try:
+                    error = connection.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+                except OSError:
+                    error = errno.EIO
+                connection.close()
+                if error == 0:
+                    return True
+                if not pending:
+                    next_start = time.perf_counter()
+        return False
+    finally:
+        for connection in pending:
+            try:
+                selector.unregister(connection)
+            except (KeyError, ValueError):
+                pass
+            connection.close()
+        selector.close()
+
 def measure_telegram_ping():
     started = time.perf_counter()
+    deadline = started + TELEGRAM_PING_TIMEOUT
     latency = None
     try:
-        with socket.create_connection(
-            (TELEGRAM_PING_HOST, TELEGRAM_PING_PORT),
-            timeout=TELEGRAM_PING_TIMEOUT,
-        ):
+        addresses = _resolve_telegram_addresses(deadline)
+        if addresses and _happy_eyeballs_tcp_connect(addresses, deadline):
             latency = max(1, int(round((time.perf_counter() - started) * 1000)))
-    except OSError:
+    except Exception:
         latency = None
     with TELEGRAM_PING_LOCK:
         TELEGRAM_PING["ms"] = latency

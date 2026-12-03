@@ -23,7 +23,7 @@ if [[ ${EUID} -ne 0 ]]; then
     exit 1
 fi
 
-if [[ ! -s "$BASE_DIR/.env" || ! -f "$BASE_DIR/scripts/update.sh" ]]; then
+if [[ ! -s "$BASE_DIR/.env" || ! -f "$BASE_DIR/app/update.sh" ]]; then
     echo "Telemtproto не установлен в $BASE_DIR." >&2
     exit 1
 fi
@@ -59,7 +59,7 @@ print_help() {
   mtproto proxy restart   перезапустить прокси
   mtproto setup           перегенерировать конфигурацию и запустить сервисы
   mtproto cert status     показать состояние сертификата Caddy
-  mtproto access          показать root-only ссылку первого входа
+  mtproto access          собрать ссылку первого входа из .env
   mtproto update          обновить код панели из master
   mtproto help            показать эту справку
 EOF
@@ -123,7 +123,11 @@ resume_setup() {
     local panel_port ready=0 domain proxy_port telemt_ready=0 mask_ready=0
     python3 - "$BASE_DIR" <<'PY'
 import sys
-sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+web = Path(sys.argv[1]) / "web"
+sys.path.insert(0, str(web))
+import control
+sys.modules["mtproto_control"] = control
 import server
 env = server.load_env()
 if env.get("WEB_PROXY_MODE") != "caddy":
@@ -131,12 +135,12 @@ if env.get("WEB_PROXY_MODE") != "caddy":
 if not server.apply_runtime_config(env=env, manage_proxy=False):
     raise SystemExit("Не удалось сгенерировать конфигурацию Telemt и Caddy.")
 PY
-    docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" config --quiet
-    docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" run --rm --no-deps mtproto-mask \
+    docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" config --quiet
+    docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" run --rm --no-deps mtproto-mask \
         caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-    docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" build --pull panel
-    docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" up -d --no-deps panel
-    docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" up -d --force-recreate telemt
+    docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" build --pull panel
+    docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --no-deps panel
+    docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --force-recreate telemt
     for _ in $(seq 1 90); do
         if [[ "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' telemt 2>/dev/null || true)" == "healthy" ]]; then
             telemt_ready=1
@@ -149,7 +153,7 @@ PY
         echo "Telemt не перешёл в рабочее состояние; Caddy не запускался." >&2
         return 1
     fi
-    docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" up -d --force-recreate mtproto-mask
+    docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --force-recreate mtproto-mask
     for _ in $(seq 1 30); do
         if [[ "$(docker inspect --format '{{.State.Running}}' mtproto-mask 2>/dev/null || true)" == "true" ]]; then
             mask_ready=1
@@ -193,16 +197,19 @@ PY
 }
 
 show_access() {
-    local access_file="/root/mtproto-initial-access.txt"
-    if [[ ! -s "$access_file" || -L "$access_file" ]]; then
-        echo "Файл первичного доступа не найден: $access_file" >&2
-        return 1
-    fi
-    if [[ "$(stat -c '%a' "$access_file")" != "600" ]]; then
-        echo "Файл первичного доступа имеет небезопасные права; доступ не показан." >&2
-        return 1
-    fi
-    cat -- "$access_file"
+    python3 - "$BASE_DIR" <<'PY'
+from pathlib import Path
+import sys
+base = Path(sys.argv[1])
+sys.path.insert(0, str(base / "web"))
+import config
+config.ENV_FILE = base / ".env"
+from auth import panel_access_url
+url = panel_access_url(config.load_env())
+if not url:
+    raise SystemExit("В .env не заполнены PANEL_DOMAIN и параметры входной cookie.")
+print(url)
+PY
 }
 
 update_project() (
@@ -212,51 +219,32 @@ update_project() (
         echo "Обновление уже выполняется в другом процессе." >&2
         exit 1
     fi
-    local current_commit="" new_commit="" temp_dir="" transaction_marker="$BASE_DIR/.update-in-progress"
-    local expected_setup_env="install -m 0600 \"\$PACKAGE_ROOT/.env\" \"\$BASE_DIR/.env\""
-    local expected_setup_compose="install -m 0644 \"\$PACKAGE_ROOT/compose\" \"\$BASE_DIR/compose\""
-    local expected_update_compose="atomic_install \"\$PACKAGE_ROOT/compose\" \"\$BASE_DIR/compose\" 0644"
-    local forbidden_update_env="atomic_install \"\$PACKAGE_ROOT/.env.example\""
-    if [[ -r "$BASE_DIR/source-commit" ]]; then
-        current_commit="$(tr -d '[:space:]' < "$BASE_DIR/source-commit")"
-    fi
+    local current_commit="$(read_env PROJECT_COMMIT)" new_commit="" temp_dir=""
     temp_dir="$(mktemp -d /tmp/telemtproto-update.XXXXXX)"
     chmod 0700 "$temp_dir"
     trap 'rm -rf -- "$temp_dir"' EXIT
+    if [[ "$current_commit" == local-* ]]; then
+        echo "Текущая версия собрана локально. Сначала опубликуйте её в GitHub master; обновлять её кодом старого master небезопасно." >&2
+        exit 1
+    fi
     echo "Получаю текущий master и проверяю архив..."
-    if ! new_commit="$(python3 "$BASE_DIR/scripts/fetch-project.py" --output "$temp_dir/source")"; then
+    if ! new_commit="$(python3 "$BASE_DIR/app/project.py" --output "$temp_dir/source")"; then
         exit 1
     fi
-    if [[ ! -f "$temp_dir/source/Dockerfile" ]] \
-        || [[ ! -f "$temp_dir/source/.dockerignore" ]] \
-        || ! grep -Fq 'image: mtproto-panel:latest' "$temp_dir/source/compose" \
-        || ! grep -Fq 'panel_service_compose' "$temp_dir/source/web/control.py" \
-        || ! grep -Fq 'docker compose' "$temp_dir/source/app/update.sh" \
-        || [[ ! -f "$temp_dir/source/.env" ]] \
-        || [[ ! -f "$temp_dir/source/compose" ]] \
-        || [[ -e "$temp_dir/source/docker-compose.yml" ]] \
-        || [[ -e "$temp_dir/source/.env.example" ]] \
-        || ! grep -Fq '".env"' "$temp_dir/source/app/project.py" \
-        || ! grep -Fq '"Dockerfile"' "$temp_dir/source/app/project.py" \
-        || ! grep -Fq '".dockerignore"' "$temp_dir/source/app/project.py" \
-        || ! grep -Fq "$expected_setup_env" "$temp_dir/source/app/setup.sh" \
-        || ! grep -Fq "$expected_setup_compose" "$temp_dir/source/app/setup.sh" \
-        || ! grep -Fq "$expected_update_compose" "$temp_dir/source/app/update.sh" \
-        || ! grep -Fq 'ghcr.io/telemt/telemt:latest' "$temp_dir/source/compose" \
-        || grep -Fq '".env.example"' "$temp_dir/source/app/project.py" \
-        || grep -Fq "$forbidden_update_env" "$temp_dir/source/app/update.sh"; then
-        echo "В GitHub master ещё не опубликована Docker-версия панели с Dockerfile, .dockerignore и Compose-сервисом panel. Опубликуйте её, затем повторите обновление." >&2
+    if [[ ! -f "$temp_dir/source/compose.yaml" ]] \
+        || [[ ! -f "$temp_dir/source/app/Caddyfile" ]] \
+        || [[ ! -f "$temp_dir/source/telemt/config.toml" ]] \
+        || ! grep -Fq 'image: mtproto-panel:latest' "$temp_dir/source/compose.yaml" \
+        || ! grep -Fq 'COPY web/ /app/' "$temp_dir/source/Dockerfile"; then
+        echo "В GitHub master ещё не опубликована версия с новой структурой проекта. Сначала опубликуйте её, затем повторите обновление." >&2
         exit 1
     fi
-    if [[ "$new_commit" == "$current_commit" && ! -e "$transaction_marker" && ! -L "$transaction_marker" ]]; then
+    if [[ "$new_commit" == "$current_commit" ]]; then
         echo "Установлен последний commit master: ${new_commit:0:12}."
         exit 0
     fi
-    if [[ -e "$transaction_marker" ]]; then
-        echo "Найден незавершённый update; повторно записываю весь комплект файлов."
-    fi
     echo "Устанавливаю commit ${new_commit:0:12}; настройки, база и сертификаты сохраняются."
-    if ! "$BASE_DIR/scripts/update.sh" "$temp_dir/source"; then
+    if ! "$BASE_DIR/app/update.sh" "$temp_dir/source" "$new_commit"; then
         echo "Обновление проекта завершилось ошибкой." >&2
         exit 1
     fi
@@ -270,7 +258,7 @@ run_command() {
         logs) show_logs "${2:-panel}" ;;
         panel)
             if [[ "${2:-}" == "restart" ]]; then
-                docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" restart panel
+                docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" restart panel
                 echo "Панель перезапущена."
             else
                 echo "Использование: mtproto panel restart" >&2
@@ -279,7 +267,7 @@ run_command() {
             ;;
         proxy)
             case "${2:-}" in
-                start|stop|restart) python3 "$BASE_DIR/scripts/proxy-control.py" "${2}" ;;
+                start|stop|restart) python3 "$BASE_DIR/app/proxy.py" "${2}" ;;
                 *) echo "Использование: mtproto proxy {start|stop|restart}" >&2; return 2 ;;
             esac
             ;;
@@ -353,9 +341,9 @@ menu_action() {
         0) show_status ;;
         1) show_logs panel ;;
         2) show_logs telemt ;;
-        3) docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" restart panel && echo "Панель перезапущена." ;;
-        4) python3 "$BASE_DIR/scripts/proxy-control.py" start ;;
-        5) python3 "$BASE_DIR/scripts/proxy-control.py" stop ;;
+        3) docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" restart panel && echo "Панель перезапущена." ;;
+        4) python3 "$BASE_DIR/app/proxy.py" start ;;
+        5) python3 "$BASE_DIR/app/proxy.py" stop ;;
         6) resume_setup ;;
         7) show_cert_status ;;
         8) update_project ;;

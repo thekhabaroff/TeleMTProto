@@ -1,537 +1,474 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+umask 077
 
-if [[ ${EUID} -ne 0 ]]; then echo "Запустите от root: sudo $0 /путь/к/пакету/admin" >&2; exit 1; fi
-PACKAGE_ROOT="${1:-}"
-[[ -n "$PACKAGE_ROOT" && -d "$PACKAGE_ROOT" ]] || { echo "Укажите каталог пакета Telemtproto." >&2; exit 2; }
-PACKAGE_ROOT="$(cd -- "$PACKAGE_ROOT" && pwd)"
-BASE_DIR=/opt/mtproto
-STAMP="$(date -u +%Y%m%dT%H%M%S%NZ)"
-BACKUP_DIR="$BASE_DIR/backups/panel-update-$STAMP"
-JOURNAL="$BASE_DIR/.update-in-progress"
-ROLLING_BACK=0
-PANEL_SWITCH_STARTED=0
-OLD_PANEL_UNIT_PRESENT=0
-OLD_PANEL_WAS_ACTIVE=0
-OLD_PANEL_WAS_ENABLED=0
-OLD_PANEL_CONTAINER_PRESENT=0
-OLD_PANEL_CONTAINER_RUNNING=0
-OLD_PANEL_IMAGE_ID=""
-ROLLBACK_IMAGE_TAG=""
-BUILD_CONTEXT=""
-OLD_CERT_TIMER_WAS_ACTIVE=0
-OLD_CERT_TIMER_WAS_ENABLED=0
-OLD_CERT_SERVICE_WAS_ACTIVE=0
-
-cleanup_build_context() {
-    if [[ -n "$BUILD_CONTEXT" && -d "$BUILD_CONTEXT" ]]; then rm -rf -- "$BUILD_CONTEXT"; fi
-}
-trap cleanup_build_context EXIT
-
-atomic_install() {
-    local source="$1" destination="$2" mode="$3" temporary
-    install -d -m 0755 "$(dirname -- "$destination")"
-    temporary="$(mktemp "${destination}.tmp.XXXXXX")"
-    if ! install -m "$mode" "$source" "$temporary"; then
-        rm -f -- "$temporary"
-        return 1
-    fi
-    sync -f "$temporary"
-    mv -f -- "$temporary" "$destination"
-    sync -f "$(dirname -- "$destination")"
-}
-
-atomic_text() {
-    local destination="$1" contents="$2" mode="${3:-600}"
-    python3 - "$destination" "$contents" "$mode" <<'PY'
-from pathlib import Path
-import os, sys, tempfile
-path = Path(sys.argv[1]); data = sys.argv[2].encode(); mode = int(sys.argv[3], 8)
-fd, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-try:
-    os.fchmod(fd, mode)
-    with os.fdopen(fd, "wb") as stream:
-        stream.write(data); stream.flush(); os.fsync(stream.fileno())
-    os.replace(name, path)
-    dirfd = os.open(path.parent, os.O_RDONLY)
-    try: os.fsync(dirfd)
-    finally: os.close(dirfd)
-finally:
-    try: os.unlink(name)
-    except FileNotFoundError: pass
-PY
-}
-
-remove_journal() {
-    python3 - "$JOURNAL" <<'PY'
-from pathlib import Path
-import os, sys
-path = Path(sys.argv[1]); path.unlink(missing_ok=True)
-fd = os.open(path.parent, os.O_RDONLY)
-try: os.fsync(fd)
-finally: os.close(fd)
-PY
-}
-
-[[ -d "$BASE_DIR" && ! -L "$BASE_DIR" && -f "$BASE_DIR/.env" && ! -L "$BASE_DIR/.env" ]] || {
-    echo "Не найдена безопасная установленная панель в $BASE_DIR." >&2; exit 1;
-}
-[[ ! -L "$BASE_DIR/.env.example" ]] || { echo "Файл $BASE_DIR/.env.example является ссылкой; отказ от удаления." >&2; exit 1; }
-for rel in compose docker-compose.yml; do
-    [[ ! -L "$BASE_DIR/$rel" ]] || { echo "Файл $BASE_DIR/$rel является ссылкой; отказ от миграции." >&2; exit 1; }
-done
-[[ ! -L "$BASE_DIR/panel" ]] || { echo "Каталог $BASE_DIR/panel является ссылкой; отказ от миграции." >&2; exit 1; }
-for rel in server.py mtproto_control.py config.py database.py auth.py telemt.py stats.py settings.py routes.py updates.py panel/server.py panel/mtproto_control.py; do
-    [[ ! -L "$BASE_DIR/$rel" ]] || { echo "Файл $BASE_DIR/$rel является ссылкой; отказ от миграции." >&2; exit 1; }
-done
-[[ ! -L /etc/systemd/system/mtproto-panel.service ]] || {
-    echo "Старая systemd-служба панели является символической ссылкой; автоматическая миграция остановлена." >&2; exit 1;
-}
-[[ ! -L "$BASE_DIR/systemd/mtproto-panel.service" ]] || {
-    echo "Старая копия unit-файла панели является символической ссылкой; автоматическая миграция остановлена." >&2; exit 1;
-}
-[[ -f "$BASE_DIR/server.py" || -f "$BASE_DIR/panel/server.py" ]] || {
-    echo "Не найдены файлы панели в плоском или прежнем каталоге $BASE_DIR." >&2; exit 1;
-}
-[[ -f "$PACKAGE_ROOT/.source-commit" && ! -L "$PACKAGE_ROOT/.source-commit" ]] || { echo "В пакете нет SHA исходного commit." >&2; exit 1; }
-NEW_COMMIT="$(tr -d '[:space:]' < "$PACKAGE_ROOT/.source-commit")"
-[[ "$NEW_COMMIT" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || { echo "Некорректный SHA исходного commit." >&2; exit 1; }
-for required in \
-    README.md install.sh version \
-    compose .env web/server.py \
-    Dockerfile .dockerignore \
-    web/control.py web/config.py web/database.py web/auth.py web/telemt.py \
-    web/stats.py web/settings.py web/routes.py web/updates.py web/changelog.json web/index.html \
-    app/setup.sh web/connect.sh \
-    web/page.sh app/caddy.sh \
-    app/update.sh app/mtproto.sh app/proxy.py \
-    app/project.py app/policy.py; do
-    [[ -f "$PACKAGE_ROOT/$required" && ! -L "$PACKAGE_ROOT/$required" ]] || {
-        echo "В пакете отсутствует обязательный безопасный файл $required." >&2; exit 1;
-    }
-done
-if [[ -e /usr/local/bin/mtproto && ! -L /usr/local/bin/mtproto ]]; then
-    echo "/usr/local/bin/mtproto занят другим файлом; отказ от перезаписи." >&2; exit 1
-fi
-if [[ -L /usr/local/bin/mtproto && "$(readlink -- /usr/local/bin/mtproto)" != "$BASE_DIR/scripts/mtproto" ]]; then
-    echo "/usr/local/bin/mtproto указывает на другую программу; отказ от изменения." >&2; exit 1
-fi
-if [[ -e "$JOURNAL" && -L "$JOURNAL" ]]; then echo "Файл транзакции обновления является ссылкой; отказ." >&2; exit 1; fi
-
-install -d -m 0700 "$BACKUP_DIR"
-python3 - "$BASE_DIR" "$BACKUP_DIR" <<'PY'
-from pathlib import Path
-import os, shutil, sqlite3, sys
-base, backup = map(Path, sys.argv[1:3])
-files = [
-    "server.py", "mtproto_control.py", "config.py", "database.py", "auth.py", "telemt.py", "stats.py", "settings.py", "routes.py", "updates.py", "changelog.json", "index.html", "panel/server.py", "panel/mtproto_control.py",
-    "compose", "docker-compose.yml", "Dockerfile", ".dockerignore", "version", ".env.example", ".env", "source-commit",
-    "scripts/setup.sh", "scripts/connect-page-functions.sh", "scripts/render-connect-page.sh", "scripts/enable-web-panel.sh",
-    "scripts/renew-web-cert.sh", "scripts/update.sh", "scripts/mtproto", "scripts/proxy-control.py",
-    "scripts/fetch-project.py", "scripts/ufw-http-policy.py", "scripts/ufw-port-policy.py", "scripts/http01-firewall.sh",
-    "telemt/config.toml", "mask/nginx.conf", "mask/fullchain.pem", "mask/privkey.pem", "mask/deployed-cert.sha256", "mask/Caddyfile",
-]
-for rel in files:
-    src = base / rel
-    if not src.is_file() or src.is_symlink():
-        continue
-    target = backup / rel
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src, target)
-    mode = 0o600 if Path(rel).name in {".env", "config.toml", "privkey.pem", "nginx.conf", "source-commit", "deployed-cert.sha256", "Caddyfile"} else 0o640
-    os.chmod(target, mode)
-db = base / "data/mtproto.db"
-if db.is_file() and not db.is_symlink():
-    target = backup / "data/mtproto.db"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    source = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
-    try:
-        dest = sqlite3.connect(target, timeout=10)
-        try: source.backup(dest)
-        finally: dest.close()
-    finally: source.close()
-    os.chmod(target, 0o600)
-PY
-if [[ -f "$BASE_DIR/systemd/mtproto-panel.service" && ! -L "$BASE_DIR/systemd/mtproto-panel.service" ]]; then
-    install -d -m 0700 "$BACKUP_DIR/legacy-systemd"
-    install -m 0600 "$BASE_DIR/systemd/mtproto-panel.service" "$BACKUP_DIR/legacy-systemd/mtproto-panel.service"
-fi
-install -d -m 0700 "$BACKUP_DIR/systemd"
-for unit in mtproto-panel.service mtproto-web-cert-renew.service mtproto-web-cert-renew.timer; do
-    if [[ -L "/etc/systemd/system/$unit" ]]; then
-        echo "Файл /etc/systemd/system/$unit является ссылкой; отказ от безопасного обновления." >&2
-        exit 1
-    fi
-    if [[ -f "/etc/systemd/system/$unit" && ! -L "/etc/systemd/system/$unit" ]]; then
-        install -m 0600 "/etc/systemd/system/$unit" "$BACKUP_DIR/systemd/$unit"
-    fi
-done
-
-if [[ -f /etc/systemd/system/mtproto-panel.service ]]; then OLD_PANEL_UNIT_PRESENT=1; fi
-if systemctl is-active --quiet mtproto-panel.service; then OLD_PANEL_WAS_ACTIVE=1; fi
-if systemctl is-enabled --quiet mtproto-panel.service; then OLD_PANEL_WAS_ENABLED=1; fi
-if systemctl is-active --quiet mtproto-web-cert-renew.timer; then OLD_CERT_TIMER_WAS_ACTIVE=1; fi
-if systemctl is-enabled --quiet mtproto-web-cert-renew.timer; then OLD_CERT_TIMER_WAS_ENABLED=1; fi
-if systemctl is-active --quiet mtproto-web-cert-renew.service; then OLD_CERT_SERVICE_WAS_ACTIVE=1; fi
-if docker inspect mtproto-panel >/dev/null 2>&1; then
-    OLD_PANEL_CONTAINER_PRESENT=1
-    OLD_PANEL_IMAGE_ID="$(docker inspect --format '{{.Image}}' mtproto-panel 2>/dev/null || true)"
-    if [[ "$(docker inspect --format '{{.State.Running}}' mtproto-panel 2>/dev/null || true)" == true ]]; then
-        OLD_PANEL_CONTAINER_RUNNING=1
-    fi
-    if [[ "$OLD_PANEL_IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-        ROLLBACK_IMAGE_TAG="mtproto-panel:rollback-$STAMP"
-        docker tag "$OLD_PANEL_IMAGE_ID" "$ROLLBACK_IMAGE_TAG"
-    else
-        OLD_PANEL_IMAGE_ID=""
-    fi
-fi
-
-# Build from the downloaded source package while the current panel is still serving requests.
-BUILD_CONTEXT="$(mktemp -d /tmp/mtproto-panel-build.XXXXXX)"
-chmod 0700 "$BUILD_CONTEXT"
-install -m 0644 "$PACKAGE_ROOT/Dockerfile" "$BUILD_CONTEXT/Dockerfile"
-install -m 0644 "$PACKAGE_ROOT/.dockerignore" "$BUILD_CONTEXT/.dockerignore"
-install -m 0644 "$PACKAGE_ROOT/web/server.py" "$BUILD_CONTEXT/server.py"
-install -m 0644 "$PACKAGE_ROOT/web/control.py" "$BUILD_CONTEXT/mtproto_control.py"
-for module in config database auth telemt stats settings routes updates; do
-    install -m 0644 "$PACKAGE_ROOT/web/$module.py" "$BUILD_CONTEXT/$module.py"
-done
-install -m 0644 "$PACKAGE_ROOT/web/changelog.json" "$BUILD_CONTEXT/changelog.json"
-install -m 0644 "$PACKAGE_ROOT/web/index.html" "$BUILD_CONTEXT/index.html"
-if ! docker build --pull --tag mtproto-panel:latest "$BUILD_CONTEXT"; then
-    if [[ -n "$OLD_PANEL_IMAGE_ID" ]]; then docker tag "$OLD_PANEL_IMAGE_ID" mtproto-panel:latest >/dev/null 2>&1 || true; fi
-    if [[ -n "$ROLLBACK_IMAGE_TAG" ]]; then docker image rm "$ROLLBACK_IMAGE_TAG" >/dev/null 2>&1 || true; fi
-    echo "Не удалось собрать новый образ панели; текущая панель не была остановлена." >&2
+if [[ ${EUID} -ne 0 ]]; then
+    echo "Запустите обновление от root." >&2
     exit 1
 fi
 
-# Preserve the Docker volume name currently used by the installed version.
-python3 - "$BASE_DIR" <<'PY'
+PACKAGE_ROOT="${1:-}"
+NEW_COMMIT="${2:-local-build}"
+[[ -n "$PACKAGE_ROOT" && -d "$PACKAGE_ROOT" ]] || {
+    echo "Укажите каталог пакета TeleMTProto." >&2
+    exit 2
+}
+PACKAGE_ROOT="$(cd -- "$PACKAGE_ROOT" && pwd -P)"
+BASE_DIR="/opt/mtproto"
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+BACKUP_DIR="$BASE_DIR/backups/structure-migration-$STAMP"
+OLD_COMPOSE=""
+OLD_CLI_TARGET=""
+OLD_CLI_PRESENT=0
+OLD_PANEL_IMAGE=""
+OLD_CADDY_DATA_VOLUME=""
+OLD_CADDY_CONFIG_VOLUME=""
+DB_SOURCE_REL=""
+MUTATION_STARTED=0
+COMMITTED=0
+
+if [[ ! "$NEW_COMMIT" =~ ^([0-9a-f]{40}|[0-9a-f]{64}|local-[A-Za-z0-9._-]+)$ ]]; then
+    echo "SHA коммита должен содержать 40 или 64 шестнадцатеричных символа." >&2
+    exit 2
+fi
+[[ -d "$BASE_DIR" && ! -L "$BASE_DIR" && -f "$BASE_DIR/.env" && ! -L "$BASE_DIR/.env" ]] || {
+    echo "Не найдена установленная конфигурация $BASE_DIR/.env." >&2
+    exit 1
+}
+exec 8>/run/lock/mtproto-update.lock
+if ! flock -n 8; then
+    echo "Обновление уже выполняется в другом процессе." >&2
+    exit 1
+fi
+
+for rel in \
+    .dockerignore .gitignore compose.yaml Dockerfile install.sh LICENSE README.md version \
+    app/Caddyfile app/mtproto.sh app/project.py app/setup.sh app/update.sh app/caddy.sh app/proxy.py app/policy.py \
+    web/server.py web/control.py web/config.py web/database.py web/auth.py web/telemt.py web/stats.py \
+    web/settings.py web/routes.py web/updates.py web/changelog.json web/index.html web/connect.sh web/page.sh \
+    telemt/config.toml data/.gitkeep backups/.gitkeep; do
+    source="$PACKAGE_ROOT/$rel"
+    [[ -f "$source" && ! -L "$source" ]] || {
+        echo "В пакете не найден безопасный обязательный файл: $rel" >&2
+        exit 1
+    }
+done
+for rel in .env compose.yaml compose docker-compose.yml app web data telemt; do
+    target="$BASE_DIR/$rel"
+    [[ ! -L "$target" ]] || {
+        echo "Отказ: установленный путь $target является символической ссылкой." >&2
+        exit 1
+    }
+done
+
+if [[ -e /usr/local/bin/mtproto || -L /usr/local/bin/mtproto ]]; then
+    if [[ -L /usr/local/bin/mtproto ]]; then
+        OLD_CLI_PRESENT=1
+        OLD_CLI_TARGET="$(readlink -- /usr/local/bin/mtproto)"
+        case "$OLD_CLI_TARGET" in
+            "$BASE_DIR/scripts/mtproto"|"$BASE_DIR/app/mtproto.sh") ;;
+            *)
+                echo "/usr/local/bin/mtproto указывает на посторонний файл; отказываюсь его заменять." >&2
+                exit 1
+                ;;
+        esac
+    else
+        echo "/usr/local/bin/mtproto уже занят обычным файлом; отказываюсь его заменять." >&2
+        exit 1
+    fi
+fi
+
+if [[ -f "$BASE_DIR/compose" && ! -L "$BASE_DIR/compose" ]]; then
+    OLD_COMPOSE="$BASE_DIR/compose"
+elif [[ -f "$BASE_DIR/docker-compose.yml" && ! -L "$BASE_DIR/docker-compose.yml" ]]; then
+    OLD_COMPOSE="$BASE_DIR/docker-compose.yml"
+elif [[ -f "$BASE_DIR/compose.yaml" && ! -L "$BASE_DIR/compose.yaml" ]]; then
+    OLD_COMPOSE="$BASE_DIR/compose.yaml"
+fi
+[[ -n "$OLD_COMPOSE" ]] || {
+    echo "Не найден прежний Compose-файл; обновление остановлено." >&2
+    exit 1
+}
+
+install -d -m 0700 "$BACKUP_DIR" "$BACKUP_DIR/legacy-root" "$BACKUP_DIR/caddy-data" "$BACKUP_DIR/caddy-config" "$BACKUP_DIR/telemt"
+cp -p -- "$BASE_DIR/.env" "$BACKUP_DIR/.env"
+chmod 0600 "$BACKUP_DIR/.env"
+tar -C "$BASE_DIR" --exclude='./backups' -czf "$BACKUP_DIR/project-before.tar.gz" .
+chmod 0600 "$BACKUP_DIR/project-before.tar.gz"
+
+OLD_PANEL_IMAGE="$(docker inspect --format '{{.Image}}' mtproto-panel 2>/dev/null || true)"
+OLD_PANEL_RUNNING=0
+OLD_TELEMT_RUNNING=0
+OLD_MASK_RUNNING=0
+[[ "$(docker inspect --format '{{.State.Running}}' mtproto-panel 2>/dev/null || true)" == true ]] && OLD_PANEL_RUNNING=1
+[[ "$(docker inspect --format '{{.State.Running}}' telemt 2>/dev/null || true)" == true ]] && OLD_TELEMT_RUNNING=1
+[[ "$(docker inspect --format '{{.State.Running}}' mtproto-mask 2>/dev/null || true)" == true ]] && OLD_MASK_RUNNING=1
+OLD_CADDY_DATA_VOLUME="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' mtproto-mask 2>/dev/null || true)"
+OLD_CADDY_CONFIG_VOLUME="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/config"}}{{.Name}}{{end}}{{end}}' mtproto-mask 2>/dev/null || true)"
+if [[ -n "$OLD_PANEL_IMAGE" ]]; then
+    docker tag "$OLD_PANEL_IMAGE" "mtproto-panel:rollback-$STAMP"
+fi
+if docker inspect mtproto-mask >/dev/null 2>&1; then
+    docker cp mtproto-mask:/data/. "$BACKUP_DIR/caddy-data/" >/dev/null
+    docker cp mtproto-mask:/config/. "$BACKUP_DIR/caddy-config/" >/dev/null 2>&1 || true
+fi
+
+rollback() {
+    local code=$?
+    if (( MUTATION_STARTED && ! COMMITTED )); then
+        trap - ERR INT TERM HUP
+        set +e
+        echo "Проверка новой структуры не прошла; возвращаю прежний запуск. Резервная копия: $BACKUP_DIR" >&2
+        if [[ -f "$BACKUP_DIR/project-before.tar.gz" ]]; then
+            tar -C "$BASE_DIR" -xzf "$BACKUP_DIR/project-before.tar.gz"
+        fi
+        if [[ -n "$DB_SOURCE_REL" && -f "$BACKUP_DIR/database-before.sqlite" ]]; then
+            python3 - "$BASE_DIR" "$DB_SOURCE_REL" "$BACKUP_DIR/database-before.sqlite" <<'PY'
 from pathlib import Path
-import os, re, shlex, tempfile, sys
-base = Path(sys.argv[1]); compose = base / "compose"; legacy = base / "docker-compose.yml"; env_file = base / ".env"
-if compose.is_symlink() or legacy.is_symlink() or env_file.is_symlink(): raise SystemExit("Отказ: Compose-файл или .env является ссылкой.")
-current = compose if compose.is_file() else legacy
-if not current.is_file(): raise SystemExit("Не найден существующий Compose-файл Telemt.")
-match = re.search(r"(?m)^[ ]+name:\s*(\$\{TELEMT_DATA_VOLUME:-mtproto-telemt-data\}|mtproto-telemt-data|dfc-mtproto-telemt-data)\s*$", current.read_text())
-if not match: raise SystemExit("Не удалось определить текущее имя Docker volume Telemt.")
-configured = match.group(1); lines = env_file.read_text().splitlines()
-keys = [i for i, line in enumerate(lines) if line.startswith("TELEMT_DATA_VOLUME=")]
-if configured in {"mtproto-telemt-data", "dfc-mtproto-telemt-data"}: volume = configured
-else:
-    volume = "mtproto-telemt-data"
-    if keys:
-        values = shlex.split(lines[keys[-1]].split("=", 1)[1], comments=False, posix=True)
-        if values: volume = values[0]
-    if volume not in {"mtproto-telemt-data", "dfc-mtproto-telemt-data"}: raise SystemExit("В .env задано неизвестное имя Docker volume Telemt.")
-if keys: lines[keys[-1]] = f"TELEMT_DATA_VOLUME={volume}"
-else: lines.append(f"TELEMT_DATA_VOLUME={volume}")
-fd, name = tempfile.mkstemp(prefix=".env.", dir=base)
+import shutil, sys
+base, rel, source = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+target = base / rel
+target.parent.mkdir(parents=True, exist_ok=True)
+for suffix in ("-wal", "-shm"):
+    Path(str(target) + suffix).unlink(missing_ok=True)
+shutil.copy2(source, target)
+target.chmod(0o600)
+PY
+        fi
+        cp -p -- "$BACKUP_DIR/.env" "$BASE_DIR/.env" 2>/dev/null || true
+        chmod 0600 "$BASE_DIR/.env" 2>/dev/null || true
+        if [[ -n "$OLD_PANEL_IMAGE" ]]; then
+            docker tag "$OLD_PANEL_IMAGE" mtproto-panel:latest >/dev/null 2>&1 || true
+        fi
+        if (( OLD_CLI_PRESENT )); then
+            ln -sfn "$OLD_CLI_TARGET" /usr/local/bin/mtproto 2>/dev/null || true
+        elif [[ -L /usr/local/bin/mtproto ]] && [[ "$(readlink -- /usr/local/bin/mtproto)" == "$BASE_DIR/app/mtproto.sh" ]]; then
+            rm -f -- /usr/local/bin/mtproto
+        fi
+        if [[ -n "$OLD_COMPOSE" && -f "$OLD_COMPOSE" ]]; then
+            docker compose --env-file "$BASE_DIR/.env" -f "$OLD_COMPOSE" up -d --no-build --force-recreate panel telemt mtproto-mask >/dev/null 2>&1 || true
+        fi
+        echo "Старые службы запрошены к запуску; проверьте их состояние командой sudo mtproto status." >&2
+    fi
+    exit "$code"
+}
+trap 'rollback' ERR
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+MUTATION_STARTED=1
+
+echo "Собираю новый образ панели до переключения служб..."
+docker build --pull --tag mtproto-panel:structure-candidate "$PACKAGE_ROOT"
+
+if (( OLD_PANEL_RUNNING )); then
+    docker stop --time 20 mtproto-panel >/dev/null
+fi
+
+echo "Сохраняю SQLite и переношу рабочую копию в telemt/..."
+python3 - "$BASE_DIR" "$BACKUP_DIR" <<'PY'
+from pathlib import Path
+import os, sqlite3, sys
+base, backup = map(Path, sys.argv[1:3])
+candidates = (base / "telemt" / "mtproto.db", base / "data" / "mtproto.db", base / "mtproto.db")
+source_path = next((p for p in candidates if p.exists() or p.is_symlink()), None)
+if source_path is None:
+    print("")
+    raise SystemExit(0)
+if source_path.is_symlink() or not source_path.is_file():
+    raise SystemExit("Найден небезопасный файл базы SQLite.")
+backup_file = backup / "database-before.sqlite"
+target = base / "telemt" / "mtproto.db"
+target.parent.mkdir(parents=True, exist_ok=True)
+def copy_database(src, dst):
+    source = sqlite3.connect(f"file:{src}?mode=ro", uri=True, timeout=15)
+    try:
+        source.execute("PRAGMA busy_timeout=15000")
+        destination = sqlite3.connect(dst, timeout=15)
+        try:
+            source.backup(destination)
+            result = destination.execute("PRAGMA quick_check").fetchone()
+            if not result or result[0] != "ok":
+                raise SystemExit("Резервная копия SQLite не прошла quick_check.")
+        finally:
+            destination.close()
+    finally:
+        source.close()
+copy_database(source_path, backup_file)
+os.chmod(backup_file, 0o600)
+if source_path != target:
+    temporary = target.with_name(f".mtproto.db.migrate.{os.getpid()}")
+    temporary.unlink(missing_ok=True)
+    copy_database(source_path, temporary)
+    os.chmod(temporary, 0o600)
+    for suffix in ("-wal", "-shm"):
+        Path(str(target) + suffix).unlink(missing_ok=True)
+    os.replace(temporary, target)
+os.chmod(target, 0o600)
+os.chmod(target.parent, 0o700)
+(base / "backups" / "current-db-source").write_text(str(source_path.relative_to(base)), encoding="utf-8")
+os.chmod(base / "backups" / "current-db-source", 0o600)
+print(str(source_path.relative_to(base)))
+PY
+
+DB_SOURCE_REL="$(cat "$BASE_DIR/backups/current-db-source" 2>/dev/null || true)"
+
+echo "Переношу файлы без замены .env, базы и конфигурации Telemt..."
+python3 - "$PACKAGE_ROOT" "$BASE_DIR" <<'PY'
+from pathlib import Path
+import shutil, sys
+source, target = map(Path, sys.argv[1:3])
+skip = {".env", ".git", "backups", "data", "telemt"}
+def copy_entry(src, dst):
+    if src.is_symlink():
+        raise SystemExit(f"В пакете обнаружена символическая ссылка: {src}")
+    if src.is_dir():
+        if dst.exists() and (dst.is_symlink() or not dst.is_dir()):
+            raise SystemExit(f"Нельзя безопасно заменить каталог: {dst}")
+        dst.mkdir(parents=True, exist_ok=True)
+        for child in src.iterdir():
+            copy_entry(child, dst / child.name)
+        shutil.copystat(src, dst, follow_symlinks=False)
+    elif src.is_file():
+        if dst.is_symlink():
+            raise SystemExit(f"Нельзя безопасно заменить ссылку: {dst}")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+for entry in source.iterdir():
+    if entry.name not in skip:
+        copy_entry(entry, target / entry.name)
+for name in ("data", "backups", "telemt"):
+    (target / name).mkdir(parents=True, exist_ok=True)
+for rel in ("data/.gitkeep", "backups/.gitkeep"):
+    src, dst = source / rel, target / rel
+    if src.is_file() and not dst.exists():
+        shutil.copy2(src, dst)
+src = source / "telemt" / "config.toml"
+dst = target / "telemt" / "config.toml"
+if src.is_file() and not dst.exists():
+    shutil.copy2(src, dst)
+PY
+install -d -m 0700 "$BASE_DIR/data/caddy" "$BASE_DIR/data/caddy-config"
+cp -a -- "$BACKUP_DIR/caddy-data/." "$BASE_DIR/data/caddy/"
+cp -a -- "$BACKUP_DIR/caddy-config/." "$BASE_DIR/data/caddy-config/" 2>/dev/null || true
+chmod 0700 "$BASE_DIR/data" "$BASE_DIR/backups" "$BASE_DIR/data/caddy" "$BASE_DIR/data/caddy-config" "$BASE_DIR/telemt"
+
+python3 - "$BASE_DIR/.env" "$NEW_COMMIT" <<'PY'
+from pathlib import Path
+import os, shlex, sys, tempfile
+path, commit = Path(sys.argv[1]), sys.argv[2]
+if path.is_symlink() or not path.is_file():
+    raise SystemExit("Файл .env отсутствует или небезопасен.")
+lines, seen, found = [], set(), False
+for line in path.read_text(encoding="utf-8").splitlines():
+    if not line.strip() or line.lstrip().startswith("#") or "=" not in line:
+        lines.append(line)
+        continue
+    key = line.split("=", 1)[0].strip()
+    if key in seen:
+        raise SystemExit(f"В .env повторяется ключ {key}.")
+    seen.add(key)
+    if key in {"CADDY_DATA_VOLUME", "CADDY_CONFIG_VOLUME"}:
+        continue
+    if key == "PROJECT_COMMIT":
+        lines.append("PROJECT_COMMIT=" + shlex.quote(commit))
+        found = True
+    else:
+        lines.append(line)
+if not found:
+    lines.append("PROJECT_COMMIT=" + shlex.quote(commit))
+fd, name = tempfile.mkstemp(prefix=".env.", dir=str(path.parent))
 try:
     os.fchmod(fd, 0o600)
-    with os.fdopen(fd, "w") as stream:
-        stream.write("\n".join(lines) + "\n"); stream.flush(); os.fsync(stream.fileno())
-    os.replace(name, env_file); os.chmod(env_file, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        out.write("\n".join(lines) + "\n")
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(name, path)
+    os.chmod(path, 0o600)
 finally:
     try: os.unlink(name)
     except FileNotFoundError: pass
 PY
 
-rollback() {
-    local code="${1:-1}" panel_port="9088" ready=0
-    (( ROLLING_BACK )) && return 0
-    ROLLING_BACK=1
-    trap - ERR INT TERM HUP
-    set +e
-    echo "Обновление не прошло. Восстанавливаю резервную копию $BACKUP_DIR." >&2
-    if (( PANEL_SWITCH_STARTED )); then
-        docker rm -f mtproto-panel >/dev/null 2>&1 || true
-    fi
-    if [[ -d "$BACKUP_DIR/legacy-panel" && ! -L "$BASE_DIR/panel" && ! -e "$BASE_DIR/panel" ]]; then
-        mv -- "$BACKUP_DIR/legacy-panel" "$BASE_DIR/panel"
-    fi
-    for rel in server.py mtproto_control.py config.py database.py auth.py telemt.py stats.py settings.py routes.py updates.py changelog.json index.html panel/server.py panel/mtproto_control.py compose docker-compose.yml Dockerfile .dockerignore version .env.example .env \
-        scripts/setup.sh scripts/connect-page-functions.sh scripts/render-connect-page.sh scripts/enable-web-panel.sh \
-        scripts/renew-web-cert.sh scripts/migrate-caddy.sh scripts/update.sh scripts/mtproto scripts/proxy-control.py \
-        scripts/fetch-project.py scripts/ufw-http-policy.py scripts/ufw-port-policy.py scripts/http01-firewall.sh source-commit \
-        telemt/config.toml mask/nginx.conf mask/fullchain.pem mask/privkey.pem mask/deployed-cert.sha256 mask/Caddyfile; do
-        if [[ -f "$BACKUP_DIR/$rel" ]]; then
-            mode=0644
-            case "$rel" in
-                .env|telemt/config.toml|mask/nginx.conf|mask/privkey.pem|source-commit|mask/deployed-cert.sha256|mask/Caddyfile) mode=0600 ;;
-                Dockerfile|.dockerignore) mode=0644 ;;
-                scripts/setup.sh|scripts/render-connect-page.sh|scripts/enable-web-panel.sh|scripts/renew-web-cert.sh|scripts/migrate-caddy.sh|scripts/update.sh|scripts/mtproto|scripts/proxy-control.py|scripts/fetch-project.py|scripts/ufw-http-policy.py|scripts/ufw-port-policy.py|scripts/http01-firewall.sh) mode=0755 ;;
-            esac
-            atomic_install "$BACKUP_DIR/$rel" "$BASE_DIR/$rel" "$mode"
-        else
-            case "$rel" in
-                server.py|mtproto_control.py|config.py|database.py|auth.py|telemt.py|stats.py|settings.py|routes.py|updates.py|changelog.json|index.html|panel/server.py|panel/mtproto_control.py|compose|docker-compose.yml|Dockerfile|.dockerignore|scripts/setup.sh|scripts/mtproto|scripts/proxy-control.py|scripts/fetch-project.py|scripts/ufw-http-policy.py|scripts/ufw-port-policy.py|scripts/http01-firewall.sh|scripts/migrate-caddy.sh|source-commit|mask/deployed-cert.sha256|mask/Caddyfile) rm -f -- "$BASE_DIR/$rel" ;;
-            esac
-        fi
-    done
-    if [[ -f "$BACKUP_DIR/data/mtproto.db" && ! -L "$BACKUP_DIR/data/mtproto.db" ]]; then
-        rm -f -- "$BASE_DIR/data/mtproto.db-wal" "$BASE_DIR/data/mtproto.db-shm"
-        atomic_install "$BACKUP_DIR/data/mtproto.db" "$BASE_DIR/data/mtproto.db" 0600
-    fi
-    if [[ -f "$BACKUP_DIR/legacy-systemd/mtproto-panel.service" ]]; then
-        atomic_install "$BACKUP_DIR/legacy-systemd/mtproto-panel.service" "$BASE_DIR/systemd/mtproto-panel.service" 0644
-    else
-        rm -f -- "$BASE_DIR/systemd/mtproto-panel.service"
-    fi
-    for unit in mtproto-panel.service mtproto-web-cert-renew.service mtproto-web-cert-renew.timer; do
-        if [[ -f "$BACKUP_DIR/systemd/$unit" ]]; then
-            atomic_install "$BACKUP_DIR/systemd/$unit" "/etc/systemd/system/$unit" 0644
-        else
-            rm -f -- "/etc/systemd/system/$unit"
-        fi
-    done
-    systemctl daemon-reload || true
-    if (( OLD_CERT_TIMER_WAS_ENABLED )); then systemctl enable mtproto-web-cert-renew.timer >/dev/null 2>&1 || true
-    else systemctl disable mtproto-web-cert-renew.timer >/dev/null 2>&1 || true; fi
-    if (( OLD_CERT_TIMER_WAS_ACTIVE )); then systemctl start mtproto-web-cert-renew.timer >/dev/null 2>&1 || true
-    else systemctl stop mtproto-web-cert-renew.timer >/dev/null 2>&1 || true; fi
-    if (( OLD_CERT_SERVICE_WAS_ACTIVE )); then systemctl start mtproto-web-cert-renew.service >/dev/null 2>&1 || true
-    else systemctl stop mtproto-web-cert-renew.service >/dev/null 2>&1 || true; fi
-    if [[ -f "$BACKUP_DIR/systemd/mtproto-panel.service" ]]; then
-        if (( OLD_PANEL_WAS_ENABLED )); then systemctl enable mtproto-panel.service || true
-        else systemctl disable mtproto-panel.service >/dev/null 2>&1 || true; fi
-        if (( OLD_PANEL_WAS_ACTIVE )); then systemctl start mtproto-panel.service || true; fi
-    elif (( OLD_PANEL_CONTAINER_PRESENT )); then
-        if [[ -n "$OLD_PANEL_IMAGE_ID" ]]; then
-            docker tag "$OLD_PANEL_IMAGE_ID" mtproto-panel:latest >/dev/null 2>&1 || true
-        fi
-        docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" up -d --no-deps panel || true
-    fi
-    panel_port="$(python3 - "$BASE_DIR/.env" <<'PY'
+python3 - "$BASE_DIR" <<'PY'
+from pathlib import Path
+import sys
+base = Path(sys.argv[1])
+sys.path.insert(0, str(base / "web"))
+import control
+sys.modules["mtproto_control"] = control
+import server
+server.init_db()
+if not server.apply_runtime_config(env=server.load_env(), manage_proxy=False):
+    raise SystemExit("Не удалось создать конфигурацию Telemt из сохранённых данных.")
+PY
+
+docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" config --quiet
+docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" run --rm --no-deps mtproto-mask \
+    caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" pull mtproto-mask
+docker image tag mtproto-panel:structure-candidate mtproto-panel:latest
+
+echo "Запускаю панель и Telemt; Caddy включу после проверки Telemt."
+docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --no-build --no-deps panel
+PANEL_PORT="$(python3 - "$BASE_DIR/.env" <<'PY'
 from pathlib import Path
 import shlex, sys
 for line in Path(sys.argv[1]).read_text().splitlines():
     if line.startswith("PANEL_PORT="):
-        values=shlex.split(line.split("=",1)[1], comments=False, posix=True)
-        print(values[0] if values else "9088"); break
-else: print("9088")
+        values = shlex.split(line.split("=", 1)[1], comments=False, posix=True)
+        print(values[0] if values else "9088")
+        break
+else:
+    print("9088")
 PY
 )"
-    for _ in $(seq 1 30); do
-        if curl --silent --fail --max-time 2 "http://127.0.0.1:${panel_port}/healthz" >/dev/null 2>&1; then ready=1; break; fi
-        sleep 1
-    done
-    if (( ! OLD_PANEL_WAS_ACTIVE && ! OLD_PANEL_CONTAINER_PRESENT )); then ready=0; fi
-    if (( ready )); then remove_journal; else echo "Панель не подтвердила восстановление; журнал обновления оставлен для следующего запуска." >&2; fi
-    return "$code"
-}
-trap 'rollback 1; exit 1' ERR
-trap 'rollback 130; exit 130' INT
-trap 'rollback 143; exit 143' TERM
-trap 'rollback 129; exit 129' HUP
-
-# Journal is durable before the first live application file is replaced.
-atomic_text "$JOURNAL" "$(printf '%s\n' "$NEW_COMMIT")" 600
-PANEL_SWITCH_STARTED=1
-if (( OLD_PANEL_WAS_ACTIVE )); then
-    systemctl stop mtproto-panel.service
-fi
-if (( OLD_PANEL_CONTAINER_RUNNING )); then
-    docker stop --time 20 mtproto-panel >/dev/null
-fi
-python3 - "$BASE_DIR" "$BACKUP_DIR" <<'PY'
-from pathlib import Path
-import os, shutil, sqlite3, sys
-base, backup = map(Path, sys.argv[1:3])
-for rel in (".env", "compose", "server.py", "mtproto_control.py", "config.py", "database.py", "auth.py", "telemt.py", "stats.py", "settings.py", "routes.py", "updates.py", "changelog.json", "index.html", "version", "telemt/config.toml", "mask/nginx.conf", "mask/fullchain.pem", "mask/privkey.pem", "mask/deployed-cert.sha256", "mask/Caddyfile"):
-    source = base / rel
-    if not source.is_file() or source.is_symlink():
-        continue
-    target = backup / rel
-    target.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-    shutil.copy2(source, target)
-    mode = 0o600 if Path(rel).name in {".env", "config.toml", "nginx.conf", "privkey.pem", "deployed-cert.sha256", "Caddyfile"} else 0o640
-    os.chmod(target, mode)
-db = base / "data/mtproto.db"
-if db.is_file() and not db.is_symlink():
-    target = backup / "data/mtproto.db"
-    target.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-    source = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
-    try:
-        dest = sqlite3.connect(target, timeout=10)
-        try: source.backup(dest)
-        finally: dest.close()
-    finally: source.close()
-    os.chmod(target, 0o600)
-PY
-
-atomic_install "$PACKAGE_ROOT/compose" "$BASE_DIR/compose" 0644
-atomic_install "$PACKAGE_ROOT/Dockerfile" "$BASE_DIR/Dockerfile" 0644
-atomic_install "$PACKAGE_ROOT/.dockerignore" "$BASE_DIR/.dockerignore" 0644
-atomic_install "$PACKAGE_ROOT/web/server.py" "$BASE_DIR/server.py" 0644
-atomic_install "$PACKAGE_ROOT/web/control.py" "$BASE_DIR/mtproto_control.py" 0644
-for module in config database auth telemt stats settings routes updates; do
-    atomic_install "$PACKAGE_ROOT/web/$module.py" "$BASE_DIR/$module.py" 0644
-done
-atomic_install "$PACKAGE_ROOT/web/changelog.json" "$BASE_DIR/changelog.json" 0644
-atomic_install "$PACKAGE_ROOT/web/index.html" "$BASE_DIR/index.html" 0644
-atomic_install "$PACKAGE_ROOT/version" "$BASE_DIR/version" 0644
-atomic_install "$PACKAGE_ROOT/app/setup.sh" "$BASE_DIR/scripts/setup.sh" 0755
-atomic_install "$PACKAGE_ROOT/web/connect.sh" "$BASE_DIR/scripts/connect-page-functions.sh" 0644
-atomic_install "$PACKAGE_ROOT/web/page.sh" "$BASE_DIR/scripts/render-connect-page.sh" 0755
-atomic_install "$PACKAGE_ROOT/app/caddy.sh" "$BASE_DIR/scripts/migrate-caddy.sh" 0755
-atomic_install "$PACKAGE_ROOT/app/update.sh" "$BASE_DIR/scripts/update.sh" 0755
-atomic_install "$PACKAGE_ROOT/app/proxy.py" "$BASE_DIR/scripts/proxy-control.py" 0755
-atomic_install "$PACKAGE_ROOT/app/project.py" "$BASE_DIR/scripts/fetch-project.py" 0755
-atomic_install "$PACKAGE_ROOT/app/policy.py" "$BASE_DIR/scripts/ufw-port-policy.py" 0755
-python3 - "$BASE_DIR" <<'PY'
-import sys
-sys.path.insert(0, sys.argv[1])
-import server
-if not server.apply_runtime_config(env=server.load_env(), manage_proxy=False):
-    raise SystemExit("Не удалось заново собрать Telemt и Caddy-конфигурацию.")
-PY
-systemctl daemon-reload
-
-PANEL_PORT="$(python3 - "$BASE_DIR/.env" <<'PY'
-from pathlib import Path
-import shlex, sys
-values={}
-for line in Path(sys.argv[1]).read_text().splitlines():
-    if not line.strip() or line.lstrip().startswith("#") or "=" not in line: continue
-    key,value=line.split("=",1); parts=shlex.split(value,comments=False,posix=True); values[key.strip()]=parts[0] if parts else ""
-print(values.get("PANEL_PORT","9088"))
-PY
-)"
-if [[ ! "$PANEL_PORT" =~ ^[0-9]{1,5}$ ]] || (( PANEL_PORT < 1 || PANEL_PORT > 65535 )); then
-    echo "Некорректный PANEL_PORT в .env." >&2
-    rollback 1
-    exit 1
-fi
-
-docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" config --quiet
-docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose" up -d --no-deps panel
-PANEL_READY=0
-for _ in $(seq 1 30); do
-    if curl --silent --show-error --fail --max-time 2 "http://127.0.0.1:${PANEL_PORT}/healthz" >/dev/null; then PANEL_READY=1; break; fi
+[[ "$PANEL_PORT" =~ ^[0-9]{1,5}$ ]] && (( PANEL_PORT > 0 && PANEL_PORT <= 65535 ))
+panel_ready=0
+for _ in $(seq 1 45); do
+    if curl --silent --fail --max-time 2 "http://127.0.0.1:$PANEL_PORT/healthz" >/dev/null 2>&1 \
+        && [[ "$(docker inspect --format '{{.State.Health.Status}}' mtproto-panel 2>/dev/null || true)" == healthy ]]; then
+        panel_ready=1
+        break
+    fi
     sleep 1
 done
-if (( PANEL_READY != 1 )); then
+if (( ! panel_ready )); then
     docker logs --tail 100 mtproto-panel >&2 || true
-    echo "Панель не ответила на /healthz после обновления." >&2
-    rollback 1
-    exit 1
+    echo "Панель не прошла проверку здоровья." >&2
+    false
+fi
+
+docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --force-recreate telemt
+telemt_ready=0
+for _ in $(seq 1 100); do
+    if [[ "$(docker inspect --format '{{.State.Health.Status}}' telemt 2>/dev/null || true)" == healthy ]]; then
+        telemt_ready=1
+        break
+    fi
+    sleep 1
+done
+if (( ! telemt_ready )); then
+    docker logs --tail 100 telemt >&2 || true
+    echo "Telemt не прошёл проверку здоровья; Caddy не будет переключён." >&2
+    false
+fi
+
+docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --force-recreate mtproto-mask
+mask_ready=0
+for _ in $(seq 1 45); do
+    if [[ "$(docker inspect --format '{{.State.Health.Status}}' mtproto-mask 2>/dev/null || true)" == healthy ]]; then
+        mask_ready=1
+        break
+    fi
+    sleep 1
+done
+if (( ! mask_ready )); then
+    docker logs --tail 100 mtproto-mask >&2 || true
+    echo "Caddy не прошёл проверку здоровья." >&2
+    false
 fi
 
 read_env_value() {
     python3 - "$BASE_DIR/.env" "$1" <<'PY'
 from pathlib import Path
 import shlex, sys
-path, key = Path(sys.argv[1]), sys.argv[2]
-for line in path.read_text().splitlines():
-    if line.startswith(key + "="):
-        parts=shlex.split(line.split("=",1)[1], comments=False, posix=True)
-        print(parts[0] if parts else ""); break
-else: print("")
+path, wanted = Path(sys.argv[1]), sys.argv[2]
+for line in path.read_text(encoding="utf-8").splitlines():
+    if line.startswith(wanted + "="):
+        values = shlex.split(line.split("=", 1)[1], comments=False, posix=True)
+        print(values[0] if values else "")
+        break
+else:
+    print("")
 PY
 }
+DOMAIN="$(read_env_value SERVER_IP)"
+PANEL_DOMAIN="$(read_env_value PANEL_DOMAIN)"
+[[ -n "$PANEL_DOMAIN" ]] || PANEL_DOMAIN="$DOMAIN"
+PROXY_PORT="$(read_env_value PROXY_PORT)"
+[[ -n "$PROXY_PORT" ]] || PROXY_PORT=443
+[[ "$DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]
+[[ "$PROXY_PORT" =~ ^[0-9]{1,5}$ ]] && (( PROXY_PORT > 0 && PROXY_PORT <= 65535 ))
 
-WEB_PROXY_MODE="$(read_env_value WEB_PROXY_MODE)"
-CADDY_READY=0
-if [[ "$WEB_PROXY_MODE" == nginx ]]; then
-    if ! MT_PROTO_UPDATE_COMMIT="$NEW_COMMIT" "$BASE_DIR/scripts/migrate-caddy.sh"; then
-        echo "Переход с Nginx на Caddy не прошёл. Восстанавливаю предыдущую версию проекта." >&2
-        rollback 1
-        exit 1
+https_ready=0
+for _ in $(seq 1 120); do
+    if curl --silent --show-error --fail --max-time 5 \
+        --resolve "$DOMAIN:$PROXY_PORT:127.0.0.1" \
+        "https://$DOMAIN:$PROXY_PORT/healthz" >/dev/null 2>&1; then
+        https_ready=1
+        break
     fi
-    WEB_PROXY_MODE="$(read_env_value WEB_PROXY_MODE)"
-    if [[ "$WEB_PROXY_MODE" == caddy ]]; then
-        CADDY_READY=1
-    fi
-elif [[ "$WEB_PROXY_MODE" == caddy ]]; then
-    CADDY_DOMAIN="$(read_env_value FAKE_DOMAIN)"
-    if [[ -z "$CADDY_DOMAIN" ]]; then CADDY_DOMAIN="$(read_env_value SERVER_IP)"; fi
-    CADDY_PORT="$(read_env_value MTPROTO_MASK_PORT)"
-    PROXY_PORT="$(read_env_value PROXY_PORT)"
-    if [[ -z "$PROXY_PORT" ]]; then PROXY_PORT=443; fi
-    if [[ ! "$CADDY_DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ \
-        || ! "$CADDY_PORT" =~ ^[0-9]{1,5}$ \
-        || ! "$PROXY_PORT" =~ ^[0-9]{1,5}$ ]] \
-        || (( CADDY_PORT < 1 || CADDY_PORT > 65535 || PROXY_PORT < 1 || PROXY_PORT > 65535 )); then
-        echo "В .env некорректны домен или порт Caddy." >&2
-        rollback 1
-        exit 1
-    fi
-
-    for _ in $(seq 1 120); do
-        mask_running="$(docker inspect --format '{{.State.Running}}' mtproto-mask 2>/dev/null || true)"
-        if [[ "$mask_running" == true ]] && curl --silent --show-error --fail --max-time 5 \
-            --resolve "$CADDY_DOMAIN:$CADDY_PORT:127.0.0.1" \
-            "https://$CADDY_DOMAIN:$CADDY_PORT/healthz" >/dev/null 2>&1; then
-            telemt_state="$(docker inspect --format '{{.State.Status}}' telemt 2>/dev/null || true)"
-            if [[ "$telemt_state" == exited ]]; then
-                CADDY_READY=1
-                break
-            fi
-            telemt_health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' telemt 2>/dev/null || true)"
-            if [[ "$telemt_health" == healthy ]] && curl --silent --show-error --fail --max-time 5 \
-                --resolve "$CADDY_DOMAIN:$PROXY_PORT:127.0.0.1" \
-                "https://$CADDY_DOMAIN:$PROXY_PORT/healthz" >/dev/null 2>&1; then
-                CADDY_READY=1
-                break
-            fi
-        fi
-        sleep 1
-    done
-else
-    echo "Обновление ожидает WEB_PROXY_MODE=caddy или старую конфигурацию nginx." >&2
-fi
-if (( CADDY_READY != 1 )); then
+    sleep 1
+done
+if (( ! https_ready )); then
+    echo "HTTPS через Telemt и Caddy не прошёл локальную проверку." >&2
     docker logs --tail 100 mtproto-mask >&2 || true
-    echo "Caddy не подтвердил HTTPS и /healthz; обновление будет отменено." >&2
-    rollback 1
-    exit 1
+    false
 fi
 
-# Keep the previous Certbot units in BACKUP_DIR for rollback, then retire them only
-# after Caddy serves a trusted HTTPS health response.
-if systemctl is-active --quiet mtproto-web-cert-renew.timer \
-    || systemctl is-enabled --quiet mtproto-web-cert-renew.timer; then
-    systemctl disable --now mtproto-web-cert-renew.timer
-fi
-if systemctl is-active --quiet mtproto-web-cert-renew.service; then
-    systemctl stop mtproto-web-cert-renew.service
-fi
-rm -f -- /etc/systemd/system/mtproto-web-cert-renew.service /etc/systemd/system/mtproto-web-cert-renew.timer
-systemctl daemon-reload
-rm -f -- "$BASE_DIR/scripts/enable-web-panel.sh" "$BASE_DIR/scripts/renew-web-cert.sh" \
-    "$BASE_DIR/scripts/http01-firewall.sh" "$BASE_DIR/scripts/ufw-http-policy.py"
+access_info="$(python3 - "$BASE_DIR" <<'PY'
+from pathlib import Path
+import sys
+base = Path(sys.argv[1])
+sys.path.insert(0, str(base / "web"))
+import config
+config.ENV_FILE = base / ".env"
+from auth import panel_access_url
+env = config.load_env()
+url = panel_access_url(env)
+if not url:
+    raise SystemExit("Не удалось собрать ссылку панели из .env.")
+print(url)
+print(env.get("PANEL_COOKIE_NAME", ""))
+print(env.get("PANEL_COOKIE_VALUE", ""))
+PY
+)"
+ACCESS_URL="$(printf '%s\n' "$access_info" | sed -n '1p')"
+COOKIE_NAME="$(printf '%s\n' "$access_info" | sed -n '2p')"
+COOKIE_VALUE="$(printf '%s\n' "$access_info" | sed -n '3p')"
+login_headers="$BACKUP_DIR/login.headers"
+login_code="$(curl --silent --show-error --max-time 8 \
+    --resolve "$PANEL_DOMAIN:$PROXY_PORT:127.0.0.1" \
+    --dump-header "$login_headers" --output /dev/null --write-out '%{http_code}' "$ACCESS_URL")"
+[[ "$login_code" == 302 ]]
+tr -d '\r' < "$login_headers" | grep -Eiq '^Location:[[:space:]]*/[[:space:]]*$'
+grep -Fqi "Set-Cookie: $COOKIE_NAME=$COOKIE_VALUE;" "$login_headers"
+panel_body="$BACKUP_DIR/panel.html"
+panel_code="$(curl --silent --show-error --fail --max-time 8 \
+    --resolve "$PANEL_DOMAIN:$PROXY_PORT:127.0.0.1" \
+    --header "Cookie: $COOKIE_NAME=$COOKIE_VALUE" \
+    --output "$panel_body" --write-out '%{http_code}' "https://$PANEL_DOMAIN:$PROXY_PORT/")"
+[[ "$panel_code" == 200 ]]
+grep -qi '<title>MTProto Proxy</title>' "$panel_body"
 
-# Retire the systemd runtime only after the Docker panel has passed its health check.
-if (( OLD_PANEL_UNIT_PRESENT )); then
-    systemctl disable --now mtproto-panel.service
-    rm -f -- /etc/systemd/system/mtproto-panel.service
-    systemctl daemon-reload
-fi
-rm -f -- "$BASE_DIR/systemd/mtproto-panel.service"
-rmdir -- "$BASE_DIR/systemd" 2>/dev/null || true
+echo "Все службы прошли проверку; закрепляю новую структуру."
+ln -sfn "$BASE_DIR/app/mtproto.sh" /usr/local/bin/mtproto
+rm -f -- /root/mtproto-initial-access.txt
+rm -f -- "$BASE_DIR/data/mtproto.db" "$BASE_DIR/data/mtproto.db-wal" "$BASE_DIR/data/mtproto.db-shm"
+rm -f -- "$BASE_DIR/mtproto.db" "$BASE_DIR/mtproto.db-wal" "$BASE_DIR/mtproto.db-shm"
 
-# Retire the old runtime template after preserving it in this update's rollback backup.
-rm -f -- "$BASE_DIR/.env.example"
-rm -f -- "$BASE_DIR/docker-compose.yml"
+allowed_files='.dockerignore .env .gitignore compose.yaml Dockerfile install.sh LICENSE README.md version'
+allowed_dirs='backups app web data telemt'
+for path in "$BASE_DIR"/* "$BASE_DIR"/.[!.]* "$BASE_DIR"/..?*; do
+    [[ -e "$path" || -L "$path" ]] || continue
+    name="${path##*/}"
+    case " $allowed_files " in *" $name "*) continue ;; esac
+    case " $allowed_dirs " in *" $name "*) continue ;; esac
+    mv -- "$path" "$BACKUP_DIR/legacy-root/$name"
+done
+find "$BASE_DIR/data" "$BASE_DIR/telemt" "$BASE_DIR/backups" -maxdepth 1 -type f -name '.gitkeep' -exec chmod 0644 {} \;
+chmod 0600 "$BASE_DIR/.env"
+chmod 0700 "$BASE_DIR/backups" "$BASE_DIR/data" "$BASE_DIR/data/caddy" "$BASE_DIR/data/caddy-config" "$BASE_DIR/telemt"
 
-# Remove only the two known legacy application files; preserve any unrelated contents.
-rm -f -- "$BASE_DIR/panel/server.py" "$BASE_DIR/panel/mtproto_control.py"
-if [[ -d "$BASE_DIR/panel" && ! -L "$BASE_DIR/panel" ]]; then
-    if find "$BASE_DIR/panel" -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then
-        mv -- "$BASE_DIR/panel" "$BACKUP_DIR/legacy-panel"
-    else
-        rmdir -- "$BASE_DIR/panel"
-    fi
-fi
-
-if [[ ! -e /usr/local/bin/mtproto && ! -L /usr/local/bin/mtproto ]]; then ln -s "$BASE_DIR/scripts/mtproto" /usr/local/bin/mtproto; fi
-atomic_text "$BASE_DIR/source-commit" "$(printf '%s\n' "$NEW_COMMIT")" 600
-remove_journal
+COMMITTED=1
 trap - ERR INT TERM HUP
-PANEL_SWITCH_STARTED=0
-if [[ -n "$ROLLBACK_IMAGE_TAG" ]]; then
-    docker image rm "$ROLLBACK_IMAGE_TAG" >/dev/null 2>&1 || true
+if [[ -n "$OLD_CADDY_DATA_VOLUME" ]]; then
+    docker volume rm "$OLD_CADDY_DATA_VOLUME" >/dev/null 2>&1 || true
 fi
-echo "Панель обновлена до commit ${NEW_COMMIT:0:12}. Резервная копия: $BACKUP_DIR"
+if [[ -n "$OLD_CADDY_CONFIG_VOLUME" && "$OLD_CADDY_CONFIG_VOLUME" != "$OLD_CADDY_DATA_VOLUME" ]]; then
+    docker volume rm "$OLD_CADDY_CONFIG_VOLUME" >/dev/null 2>&1 || true
+fi
+rm -f -- "$BACKUP_DIR/current-db-source"
+echo "Структура TeleMTProto перенесена. Резервная копия: $BACKUP_DIR"

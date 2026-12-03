@@ -17,7 +17,7 @@ from config import (
     assert_existing_compose,
     atomic_write_file,
     load_env,
-    mask_caddy_config,
+    validate_caddy_settings,
     run_cmd,
     safe_int,
     valid_raw_secret,
@@ -71,7 +71,10 @@ def write_telemt_config(env):
     fake_domain = env.get("FAKE_DOMAIN") or domain
     mask_host = env.get("MTPROTO_MASK_HOST") or "127.0.0.1"
     mask_port = int(env.get("MTPROTO_MASK_PORT") or "18443")
-    tag = env.get("TELEMT_IMAGE_TAG") or "latest"
+    if env.get("WEB_PROXY_MODE") == "caddy":
+        if mask_host != "127.0.0.1":
+            raise ValueError("Маскировочный Caddy должен слушать только 127.0.0.1")
+        validate_caddy_settings(env)
     show_link = ", ".join(json.dumps(user["username"], ensure_ascii=False) for user in enabled_users)
     access_users = "\n".join(
         f'{json.dumps(user["username"], ensure_ascii=False)} = "{user["secret"]}"'
@@ -145,95 +148,12 @@ mask_proxy_protocol = 0
 {access_denied}
 """
     tomllib.loads(config_text)
+    compose_path = BASE_DIR / "compose.yaml"
+    assert_existing_compose(compose_path)
     config_path = telemt_dir / "config.toml"
     atomic_write_file(config_path, config_text, 0o600)
     run_cmd(["chown", "-R", "65532:65532", str(telemt_dir)], timeout=5)
-    compose = BASE_DIR / "compose"
-    compose_text = f"""services:
-  telemt:
-    image: ghcr.io/telemt/telemt:${{TELEMT_IMAGE_TAG:-{tag}}}
-    container_name: telemt
-    restart: unless-stopped
-    network_mode: host
-    user: "0:0"
-    command: ["--data-path", "/data", "--run-as-user", "nonroot", "--run-as-group", "nonroot", "/etc/telemt/config.toml"]
-    volumes:
-      - /opt/mtproto/telemt:/etc/telemt:ro
-      - telemt-data:/data
-    healthcheck:
-      test: ["CMD", "/app/telemt", "healthcheck", "/etc/telemt/config.toml", "--mode", "liveness"]
-      interval: 30s
-      timeout: 5s
-      start_period: 20s
-      retries: 3
-    ulimits:
-      nofile:
-        soft: 131072
-        hard: 131072
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"
-"""
-    panel_port = int(env.get("PANEL_PORT") or "9088")
-    compose_text += mtproto_control.panel_service_compose(panel_port)
-    if env.get("WEB_PROXY_MODE") == "caddy":
-        if mask_host != "127.0.0.1":
-            raise ValueError("Маскировочный Caddy должен слушать только 127.0.0.1")
-        mask_dir = BASE_DIR / "mask"
-        mask_dir.mkdir(parents=True, exist_ok=True)
-        caddy_text = mask_caddy_config(env, mask_port)
-        atomic_write_file(mask_dir / "Caddyfile", caddy_text, 0o600)
-        compose_text += f"""
 
-  mtproto-mask:
-    image: caddy:latest
-    container_name: mtproto-mask
-    restart: unless-stopped
-    network_mode: host
-    environment:
-      ACME_EMAIL: ${{ACME_EMAIL:-}}
-      FAKE_DOMAIN: ${{FAKE_DOMAIN:-}}
-      MTPROTO_MASK_PORT: ${{MTPROTO_MASK_PORT:-18443}}
-      PANEL_PORT: ${{PANEL_PORT:-9088}}
-      PANEL_COOKIE_NAME: ${{PANEL_COOKIE_NAME:-}}
-      PANEL_COOKIE_VALUE: ${{PANEL_COOKIE_VALUE:-}}
-      CADDY_ACME_CA: ${{CADDY_ACME_CA:-https://acme-v02.api.letsencrypt.org/directory}}
-    volumes:
-      - /opt/mtproto/mask/Caddyfile:/etc/caddy/Caddyfile:ro
-      - /var/www/html:/var/www/html:ro
-      - mtproto-caddy-data:/data
-      - mtproto-caddy-config:/config
-    read_only: true
-    tmpfs:
-      - /tmp
-    security_opt:
-      - no-new-privileges:true
-    healthcheck:
-      test: ["CMD", "caddy", "validate", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
-      interval: 30s
-      timeout: 10s
-      start_period: 10s
-      retries: 3
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "5m"
-        max-file: "2"
-"""
-    compose_text += """
-
-volumes:
-  telemt-data:
-    name: ${TELEMT_DATA_VOLUME:-mtproto-telemt-data}
-  mtproto-caddy-data:
-    name: ${CADDY_DATA_VOLUME:-mtproto-caddy-data}
-  mtproto-caddy-config:
-    name: ${CADDY_CONFIG_VOLUME:-mtproto-caddy-config}
-"""
-    assert_existing_compose(compose)
-    atomic_write_file(compose, compose_text, 0o600)
 
 def docker_running():
     result = run_cmd(["docker", "ps", "--format", "{{.Names}}"], timeout=4)
@@ -938,7 +858,7 @@ def proxy_command_error(result, fallback):
     return detail[-1200:] if detail else fallback
 
 def start_proxy(recreate=True, apply_rules=True):
-    compose = BASE_DIR / "compose"
+    compose = BASE_DIR / "compose.yaml"
     if not compose.exists():
         return False, "Файл конфигурации telemt не найден"
     if recreate and docker_running():
@@ -974,7 +894,7 @@ def start_proxy(recreate=True, apply_rules=True):
     return True, ""
 
 def stop_proxy():
-    compose = BASE_DIR / "compose"
+    compose = BASE_DIR / "compose.yaml"
     if not compose.exists():
         return True, ""
     if docker_running():

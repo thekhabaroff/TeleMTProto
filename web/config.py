@@ -11,11 +11,13 @@ BASE_DIR = Path("/opt/mtproto")
 
 ENV_FILE = BASE_DIR / ".env"
 
-DATA_DIR = BASE_DIR / "data"
-
-LEGACY_DB_FILE = BASE_DIR / "mtproto.db"
+DATA_DIR = BASE_DIR / "telemt"
 
 DB_FILE = DATA_DIR / "mtproto.db"
+
+LEGACY_DB_FILES = (BASE_DIR / "data" / "mtproto.db", BASE_DIR / "mtproto.db")
+
+LEGACY_DB_FILE = LEGACY_DB_FILES[0]
 
 def _decode_env_value(raw):
     raw = raw.strip()
@@ -149,6 +151,7 @@ def write_env(env):
         "FAKE_DOMAIN",
         "TELEMT_IMAGE_TAG",
         "TELEMT_DATA_VOLUME",
+        "PROJECT_COMMIT",
         "PROXY_NAME",
         "PROXY_DESCRIPTION",
         "PROXY_LOGO_URL",
@@ -176,8 +179,6 @@ def write_env(env):
         "PROXY_PAGE_LAYOUT",
         "ACME_EMAIL",
         "CADDY_ACME_CA",
-        "CADDY_DATA_VOLUME",
-        "CADDY_CONFIG_VOLUME",
         "WEB_PROXY_MODE",
         "MTPROTO_MASK_HOST",
         "MTPROTO_MASK_PORT",
@@ -193,7 +194,7 @@ def write_env(env):
     assert_managed_file(ENV_FILE)
     atomic_write_file(ENV_FILE, "\n".join(lines) + "\n", 0o600)
 
-def mask_caddy_config(env, mask_port):
+def validate_caddy_settings(env):
     domain = (env.get("FAKE_DOMAIN") or env.get("SERVER_IP") or "").strip()
     email = (env.get("ACME_EMAIL") or "").strip()
     cookie_name = (env.get("PANEL_COOKIE_NAME") or "").strip()
@@ -211,63 +212,6 @@ def mask_caddy_config(env, mask_port):
         raise ValueError("Некорректное имя входной cookie панели")
     if cookie_value and not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", cookie_value):
         raise ValueError("Некорректное значение входной cookie панели")
-
-    routes = ""
-    if cookie_name:
-        routes = f'''        @public_panel path /connect /api/public/connect-view /healthz
-        @valid_login {{
-            path /auth/login
-            query {cookie_name}={cookie_value}
-        }}
-        @login path /auth/login
-        @authorized header_regexp Cookie "(?:^|;[[:space:]]*){cookie_name}={cookie_value}(?:;|$)"
-
-        handle @public_panel {{
-            reverse_proxy 127.0.0.1:{{$PANEL_PORT}} {{
-                header_up X-Real-IP {{remote_host}}
-            }}
-        }}
-        handle @valid_login {{
-            header Set-Cookie "{cookie_name}={cookie_value}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=2147483647"
-            header Cache-Control "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0"
-            header X-Robots-Tag "noindex, nofollow, noarchive, nosnippet, noimageindex"
-            redir / 302
-        }}
-        handle @login {{
-            header Content-Type "text/html; charset=utf-8"
-            respond "<!doctype html><html><head><title>Welcome</title></head><body></body></html>" 200
-        }}
-        handle @authorized {{
-            reverse_proxy 127.0.0.1:{{$PANEL_PORT}} {{
-                header_up X-Real-IP {{remote_host}}
-            }}
-        }}
-'''
-    email_line = "    email {$ACME_EMAIL}\n" if email else ""
-    return f'''{{
-    admin off
-{email_line}    https_port {mask_port}
-    auto_https disable_redirects
-}}
-
-{{$FAKE_DOMAIN}}:{mask_port} {{
-    bind 127.0.0.1
-    tls {{
-        issuer acme {{
-            dir {{$CADDY_ACME_CA}}
-            disable_http_challenge
-            alt_tlsalpn_port {mask_port}
-        }}
-    }}
-    header X-Robots-Tag "noindex, nofollow, noarchive, nosnippet, noimageindex"
-    route {{
-{routes}        handle {{
-            header Content-Type "text/html; charset=utf-8"
-            respond "<!doctype html><html><head><title>Welcome</title></head><body></body></html>" 200
-        }}
-    }}
-}}
-'''
 
 def safe_int(value, default=0):
     try:

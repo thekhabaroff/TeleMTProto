@@ -92,9 +92,7 @@ def apply_runtime_config(update_nginx=False, env=None, manage_proxy=True, recrea
         init_db()
         users = read_users(include_disabled=True)
     user = primary_user()
-    existing_compose = BASE_DIR / "compose"
-    if not existing_compose.is_file() or existing_compose.is_symlink():
-        existing_compose = BASE_DIR / "docker-compose.yml"
+    existing_compose = BASE_DIR / "compose.yaml"
     if not env.get("TELEMT_DATA_VOLUME") and existing_compose.is_file() and not existing_compose.is_symlink():
         existing_text = existing_compose.read_text(encoding="utf-8")
         existing_volume = re.search(r"(?m)^\s+name:\s*([A-Za-z0-9_.-]+)\s*$", existing_text)
@@ -117,10 +115,10 @@ def apply_runtime_config(update_nginx=False, env=None, manage_proxy=True, recrea
     write_env(env)
     if env.get("SERVER_IP") and env.get("PROXY_SECRET") and env.get("PROXY_PORT"):
         mtproto_control.render_connect_page()
-    # Caddy's Caddyfile and Compose service are generated together with Telemt.
+    # Caddy uses the tracked Caddyfile template; runtime secrets are passed through Compose environment.
     if users:
         write_telemt_config(env)
-    if users and manage_proxy and (BASE_DIR / "compose").exists():
+    if users and manage_proxy and (BASE_DIR / "compose.yaml").exists():
         ok, _detail = start_proxy(recreate=recreate_proxy, apply_rules=False)
         if not ok:
             return False
@@ -758,7 +756,7 @@ def update_proxy_settings(data):
     ])
     if not apply_runtime_config(update_nginx=runtime_changed, env=env, manage_proxy=False):
         return False, "Не удалось применить конфигурацию Caddy"
-    if runtime_changed and read_users(include_disabled=False) and (BASE_DIR / "compose").exists():
+    if runtime_changed and read_users(include_disabled=False) and (BASE_DIR / "compose.yaml").exists():
         ok, detail = start_proxy(recreate=runtime_changed)
         if not ok:
             return False, detail or "Не удалось применить конфигурацию telemt"

@@ -41,7 +41,6 @@ from config import (
     assert_managed_file,
     atomic_write_file,
     load_env,
-    mask_caddy_config,
     raw_secret_from_env,
     run_cmd,
     safe_int,

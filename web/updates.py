@@ -16,7 +16,7 @@ PANEL_CHANGELOG = json.loads(
     Path(__file__).with_name("changelog.json").read_text(encoding="utf-8")
 )
 
-PANEL_VERSION = "1.2.0"
+PANEL_VERSION = "1.3.1"
 
 TELEMT_UPDATE_LOCK = threading.Lock()
 
@@ -394,7 +394,7 @@ def version_payload(force=False):
         "updateAvailable": False,
         "updating": False,
         "manualUpdate": True,
-        "updateCommand": "sudo /opt/mtproto/scripts/update.sh <каталог-пакета>",
+        "updateCommand": "sudo /opt/mtproto/app/update.sh <каталог-пакета>",
         "error": "",
         "currentRelease": {**panel_release, "status": "current"},
         "latestRelease": {**panel_release, "status": "current"},
@@ -406,7 +406,7 @@ def update_service():
     return False, (
         "Автоматическое обновление панели отключено. "
         "Обновите её локальным пакетом командой: "
-        "sudo /opt/mtproto/scripts/update.sh <каталог-пакета>"
+        "sudo /opt/mtproto/app/update.sh <каталог-пакета>"
     )
 
 def update_telemt_worker():

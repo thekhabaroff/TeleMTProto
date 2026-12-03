@@ -11,6 +11,7 @@ from config import (
     BASE_DIR,
     DATA_DIR,
     DB_FILE,
+    LEGACY_DB_FILES,
     LEGACY_DB_FILE,
     load_env,
     raw_secret_from_env,
@@ -32,24 +33,32 @@ def _unlink_sqlite_sidecars(path):
             pass
 
 def prepare_database_layout():
-    """Copy a legacy WAL database into data/ before the first v0.1.93 open."""
+    """Copy the existing SQLite database into telemt/ before opening the panel."""
     BASE_DIR.mkdir(parents=True, exist_ok=True)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     os.chmod(DATA_DIR, 0o700)
-    if not LEGACY_DB_FILE.exists():
+    if DB_FILE.exists():
+        if DB_FILE.is_symlink() or not DB_FILE.is_file():
+            raise RuntimeError("Canonical MTProto database is not a regular file")
+        connection = sqlite3.connect(DB_FILE, timeout=5)
+        try:
+            result = connection.execute("PRAGMA quick_check").fetchone()
+            if not result or result[0] != "ok":
+                raise RuntimeError("Canonical MTProto database failed quick_check")
+        finally:
+            connection.close()
         return
-    if LEGACY_DB_FILE.is_symlink() or not LEGACY_DB_FILE.is_file():
+
+    source_path = next((path for path in LEGACY_DB_FILES if path.exists() or path.is_symlink()), None)
+    if source_path is None:
+        return
+    if source_path.is_symlink() or not source_path.is_file():
         raise RuntimeError("Legacy MTProto database is not a regular file")
 
-    # A backup prepared by Manager while the old panel was still running can
-    # become stale immediately afterwards.  At this point systemd has already
-    # stopped the old process and this new panel is not serving requests yet,
-    # so the legacy database is always the authoritative source.  Re-copy it
-    # unconditionally and delete it only after schema and quick_check succeed.
     temp_path = DATA_DIR / f".mtproto.db.migrate.{os.getpid()}.{secrets.token_hex(4)}"
     source = destination = None
     try:
-        source = sqlite3.connect(LEGACY_DB_FILE, timeout=5)
+        source = sqlite3.connect(f"file:{source_path}?mode=ro", uri=True, timeout=5)
         source.execute("PRAGMA busy_timeout=5000")
         destination = sqlite3.connect(temp_path, timeout=5)
         source.backup(destination)
@@ -72,7 +81,7 @@ def prepare_database_layout():
         _unlink_sqlite_sidecars(temp_path)
 
 def finalize_database_layout():
-    """Remove the old root database only after the new schema is usable."""
+    """Check and secure the new database; the updater retires old copies later."""
     if not DB_FILE.exists():
         raise RuntimeError("Canonical MTProto database was not created")
     check = sqlite3.connect(DB_FILE, timeout=5)
@@ -84,9 +93,6 @@ def finalize_database_layout():
         check.close()
     os.chmod(DATA_DIR, 0o700)
     os.chmod(DB_FILE, 0o600)
-    if not LEGACY_DB_FILE.is_symlink():
-        LEGACY_DB_FILE.unlink(missing_ok=True)
-        _unlink_sqlite_sidecars(LEGACY_DB_FILE)
 
 @contextmanager
 def db():
@@ -105,7 +111,7 @@ def db():
         conn.close()
 
 def checkpoint_db():
-    """Fold committed WAL pages into data/mtproto.db after an explicit flush."""
+    """Fold committed WAL pages into telemt/mtproto.db after an explicit flush."""
     if not DB_FILE.exists():
         return True
     conn = None

@@ -1,0 +1,52 @@
+{
+    admin off
+    email {$ACME_EMAIL}
+    https_port {$MTPROTO_MASK_PORT}
+    auto_https disable_redirects
+}
+
+{$FAKE_DOMAIN}:{$MTPROTO_MASK_PORT} {
+    bind 127.0.0.1
+    tls {
+        issuer acme {
+            dir {$CADDY_ACME_CA}
+            disable_http_challenge
+            alt_tlsalpn_port {$MTPROTO_MASK_PORT}
+        }
+    }
+    header X-Robots-Tag "noindex, nofollow, noarchive, nosnippet, noimageindex"
+    route {
+        @public_panel path /connect /api/public/connect-view /healthz
+        @valid_login {
+            path /auth/login
+            query {$PANEL_COOKIE_NAME}={$PANEL_COOKIE_VALUE}
+        }
+        @login path /auth/login
+        @authorized header_regexp Cookie "(^|;[[:space:]]*){$PANEL_COOKIE_NAME}={$PANEL_COOKIE_VALUE}(;|$)"
+
+        handle @public_panel {
+            reverse_proxy 127.0.0.1:{$PANEL_PORT} {
+                header_up X-Real-IP {remote_host}
+            }
+        }
+        handle @valid_login {
+            header Set-Cookie "{$PANEL_COOKIE_NAME}={$PANEL_COOKIE_VALUE}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=2147483647"
+            header Cache-Control "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0"
+            header X-Robots-Tag "noindex, nofollow, noarchive, nosnippet, noimageindex"
+            redir /auth/login / 302
+        }
+        handle @login {
+            header Content-Type "text/html; charset=utf-8"
+            respond "<!doctype html><html><head><title>Welcome</title></head><body></body></html>" 200
+        }
+        handle @authorized {
+            reverse_proxy 127.0.0.1:{$PANEL_PORT} {
+                header_up X-Real-IP {remote_host}
+            }
+        }
+        handle {
+            root * /var/www/html
+            file_server
+        }
+    }
+}

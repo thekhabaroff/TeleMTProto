@@ -13,5 +13,5 @@ fi
 # shellcheck disable=SC1090
 source "$ENV_FILE"
 _MT_CONNECT_HTML_PATH="$MT_CONNECT_HTML_PATH"
-source "$BASE_DIR/scripts/connect-page-functions.sh"
+source "$BASE_DIR/web/connect.sh"
 mtproto_write_proxy_page "${SERVER_IP:-}" "${PROXY_SECRET:-}" "${PROXY_PORT:-}" "${PROXY_NAME:-}"
