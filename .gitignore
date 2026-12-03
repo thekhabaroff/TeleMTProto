@@ -1,0 +1,11 @@
+/telemt/config.toml
+/data/
+/backups/
+/*.db
+/*.db-*
+/var/www/html/mtproto-connect.html
+__pycache__/
+*.py[cod]
+.DS_Store
+.venv/
+venv/
