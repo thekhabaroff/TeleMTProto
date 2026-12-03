@@ -1,14 +1,4 @@
 **
 !Dockerfile
-!server.py
-!mtproto_control.py
-!updates.py
-!changelog.json
-!index.html
-!config.py
-!database.py
-!auth.py
-!telemt.py
-!stats.py
-!settings.py
-!routes.py
+!web/
+!web/**
