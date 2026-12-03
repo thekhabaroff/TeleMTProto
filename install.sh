@@ -10,7 +10,7 @@ if [[ ${EUID} -ne 0 ]]; then
     exit 1
 fi
 command -v curl >/dev/null 2>&1 || { echo "Не найден curl. Установите его и повторите команду." >&2; exit 1; }
-command -v python3 >/dev/null 2>&1 || { echo "Не найден Python 3. Для Ubuntu 24.04 установите пакет python3." >&2; exit 1; }
+command -v python3 >/dev/null 2>&1 || { echo "Не найден Python 3. Установите пакет python3 и повторите команду." >&2; exit 1; }
 
 TMP_DIR="$(mktemp -d /tmp/telemtproto-bootstrap.XXXXXX)"
 chmod 0700 "$TMP_DIR"
