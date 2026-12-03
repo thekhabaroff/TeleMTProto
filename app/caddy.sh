@@ -22,7 +22,7 @@ if [[ -e "$BASE_DIR/.update-in-progress" || -L "$BASE_DIR/.update-in-progress" ]
         exit 1
     }
     journal_commit="$(tr -d '[:space:]' < "$BASE_DIR/.update-in-progress")"
-    [[ "$journal_commit" =~ ^[0-9a-f]{40}$ && "$journal_commit" == "${MT_PROTO_UPDATE_COMMIT:-}" ]] || {
+    [[ "$journal_commit" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ && "$journal_commit" == "${MT_PROTO_UPDATE_COMMIT:-}" ]] || {
         echo "Во время другого обновления переход остановлен." >&2
         exit 1
     }

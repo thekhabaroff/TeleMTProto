@@ -39,7 +39,7 @@ import sys
 with open(sys.argv[1], encoding="utf-8") as source:
     payload = json.load(source)
 sha = payload.get("sha", "") if isinstance(payload, dict) else ""
-if not re.fullmatch(r"[0-9a-f]{40}", sha):
+if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", sha):
     raise SystemExit("GitHub вернул некорректный SHA ветки master.")
 print(sha)
 PY

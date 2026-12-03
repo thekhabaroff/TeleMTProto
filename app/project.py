@@ -39,7 +39,7 @@ def latest_sha() -> str:
     except (HTTPError, URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
         raise FetchError(f"Не удалось получить публичную ветку master на GitHub: {exc}") from exc
     sha = payload.get("sha", "") if isinstance(payload, dict) else ""
-    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+    if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", sha):
         raise FetchError("GitHub вернул некорректный SHA ветки master.")
     return sha
 
@@ -146,11 +146,11 @@ def safe_extract(archive: Path, output: Path, sha: str) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, help="Пустой каталог для распаковки проекта")
-    parser.add_argument("--sha", help="40-символьный commit SHA; по умолчанию берётся master")
+    parser.add_argument("--sha", help="40- или 64-символьный commit SHA; по умолчанию берётся master")
     args = parser.parse_args()
 
     sha = args.sha or latest_sha()
-    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+    if not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", sha):
         raise FetchError("SHA должен содержать ровно 40 шестнадцатеричных символов.")
     output = Path(args.output)
     if output.exists() or output.is_symlink():

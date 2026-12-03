@@ -95,7 +95,7 @@ done
 }
 [[ -f "$PACKAGE_ROOT/.source-commit" && ! -L "$PACKAGE_ROOT/.source-commit" ]] || { echo "В пакете нет SHA исходного commit." >&2; exit 1; }
 NEW_COMMIT="$(tr -d '[:space:]' < "$PACKAGE_ROOT/.source-commit")"
-[[ "$NEW_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "Некорректный SHA исходного commit." >&2; exit 1; }
+[[ "$NEW_COMMIT" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || { echo "Некорректный SHA исходного commit." >&2; exit 1; }
 for required in \
     README.md install.sh version \
     compose .env web/server.py \
