@@ -6,7 +6,7 @@
 !/backups/.gitkeep
 /*.db
 /*.db-*
-/var/www/html/mtproto-connect.html
+/var/www/html/connect.html
 __pycache__/
 *.py[cod]
 .DS_Store
