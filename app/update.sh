@@ -861,6 +861,7 @@ COVER_TEMP=""
 cmp -s -- "$BASE_DIR/web/cover.html" "$COVER_TARGET"
 
 echo "Все службы прошли проверку; закрепляю новую структуру."
+chmod 0755 "$BASE_DIR/app/mtproto.sh"
 ln -sfn "$BASE_DIR/app/mtproto.sh" /usr/local/bin/mtproto
 rm -f -- /root/mtproto-initial-access.txt
 rm -f -- "$BASE_DIR/data/mtproto.db" "$BASE_DIR/data/mtproto.db-wal" "$BASE_DIR/data/mtproto.db-shm"

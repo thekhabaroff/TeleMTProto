@@ -458,6 +458,7 @@ finally:
 PY
 chmod 0700 "$BASE_DIR/data" "$BASE_DIR/backups" "$BASE_DIR/telemt"
 chmod 0600 "$BASE_DIR/.env"
+chmod 0755 "$BASE_DIR/app/mtproto.sh"
 ln -sfn "$BASE_DIR/app/mtproto.sh" /usr/local/bin/mtproto
 
 rm -f -- "$INSTALL_MARKER"
