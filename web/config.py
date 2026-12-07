@@ -114,7 +114,7 @@ def assert_existing_compose(path):
     if any(item not in text for item in required):
         raise RuntimeError("foreign Compose file at the MTProto project path")
     volume_match = re.search(
-        r"(?m)^[ ]+name:\s*(\$\{TELEMT_DATA_VOLUME:-mtproto-telemt-data\}|mtproto-telemt-data|dfc-mtproto-telemt-data)\s*$",
+        r"(?m)^[ ]+name:\s*(?:\$\{TELEMT_DATA_VOLUME:-[A-Za-z0-9_.-]+\}|[A-Za-z0-9_.-]+)\s*$",
         text,
     )
     if not volume_match:
@@ -137,7 +137,7 @@ def assert_existing_compose(path):
         raise RuntimeError("unexpected service in the MTProto Compose file")
 
 def write_env(env):
-    if env.get("WEB_PROXY_MODE") == "dfc":
+    if env.get("WEB_PROXY_MODE") not in {None, "", "native", "nginx", "caddy"}:
         env["WEB_PROXY_MODE"] = "native"
     ordered = [
         "PROXY_PORT",

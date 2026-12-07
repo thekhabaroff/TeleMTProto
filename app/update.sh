@@ -47,6 +47,11 @@ OLD_CADDY_NESTED_CONFIG_PRESENT=0
 DB_SOURCE_REL=""
 MUTATION_STARTED=0
 COMMITTED=0
+COVER_TARGET="/var/www/html/index.html"
+COVER_TARGET_EXISTED=0
+COVER_DIR_EXISTED=0
+COVER_SYNC_STARTED=0
+COVER_TEMP=""
 
 if [[ ! "$NEW_COMMIT" =~ ^([0-9a-f]{40}|[0-9a-f]{64}|local-[A-Za-z0-9._-]+)$ ]]; then
     echo "SHA коммита должен содержать 40 или 64 шестнадцатеричных символа." >&2
@@ -63,22 +68,33 @@ if ! flock -n 8; then
 fi
 
 for rel in \
-    .dockerignore .gitignore compose.yaml Dockerfile install.sh LICENSE README.md version \
+    .dockerignore .gitignore compose.yaml Dockerfile install.sh version \
     app/Caddyfile app/mtproto.sh app/project.py app/setup.sh app/update.sh app/caddy.sh app/proxy.py app/policy.py \
     web/server.py web/control.py web/config.py web/database.py web/auth.py web/telemt.py web/stats.py \
     web/settings.py web/routes.py web/updates.py web/changelog.json web/index.html web/cover.html web/connect.sh web/page.sh \
     telemt/config.toml data/.gitkeep backups/.gitkeep \
     app/filter/Dockerfile app/filter/entrypoint.sh app/filter/prepare.sh \
-    app/filter/profile.lua app/filter/README.md \
-    app/filter/licenses/MEKO-LICENSE.txt \
-    app/filter/licenses/MTProxyL-LICENSE.txt \
-    app/filter/licenses/ZAPRET2-LICENSE.txt; do
+    app/filter/profile.lua; do
     source="$PACKAGE_ROOT/$rel"
     [[ -f "$source" && ! -L "$source" ]] || {
         echo "В пакете не найден безопасный обязательный файл: $rel" >&2
         exit 1
     }
 done
+if [[ -L /var/www/html || ( -e /var/www/html && ! -d /var/www/html ) ]]; then
+    echo "Каталог /var/www/html занят ссылкой или не является каталогом; обновление отменено." >&2
+    exit 1
+fi
+if [[ -d /var/www/html ]]; then
+    COVER_DIR_EXISTED=1
+fi
+if [[ -L "$COVER_TARGET" || ( -e "$COVER_TARGET" && ! -f "$COVER_TARGET" ) ]]; then
+    echo "$COVER_TARGET занят ссылкой или не является обычным файлом; обновление отменено." >&2
+    exit 1
+fi
+if [[ -f "$COVER_TARGET" ]]; then
+    COVER_TARGET_EXISTED=1
+fi
 for rel in .env compose.yaml compose docker-compose.yml app web data telemt; do
     target="$BASE_DIR/$rel"
     [[ ! -L "$target" ]] || {
@@ -242,6 +258,9 @@ done
 install -d -m 0700 "$BACKUP_DIR" "$BACKUP_DIR/legacy-root" "$BACKUP_DIR/caddy-data" "$BACKUP_DIR/caddy-config" "$BACKUP_DIR/telemt"
 cp -p -- "$BASE_DIR/.env" "$BACKUP_DIR/.env"
 chmod 0600 "$BACKUP_DIR/.env"
+if (( COVER_TARGET_EXISTED )); then
+    cp -p -- "$COVER_TARGET" "$BACKUP_DIR/www-index-before.html"
+fi
 tar -C "$BASE_DIR" --exclude='./backups' --exclude='./telemt/mtproto.db*' \
     --exclude='./data/mtproto.db*' --exclude='./mtproto.db*' -czf "$BACKUP_DIR/project-before.tar.gz" .
 chmod 0600 "$BACKUP_DIR/project-before.tar.gz"
@@ -292,7 +311,7 @@ rollback_wait_container() {
 }
 
 rollback() {
-    local code="${1:-1}" rollback_failed=0
+    local code="${1:-1}" rollback_failed=0 restore_tmp=""
     if (( MUTATION_STARTED && ! COMMITTED )); then
         trap - ERR INT TERM HUP
         set +e
@@ -309,6 +328,34 @@ rollback() {
         else
             echo "Не найдена резервная копия файлов проекта." >&2
             rollback_failed=1
+        fi
+        if (( COVER_SYNC_STARTED )); then
+            if [[ -L /var/www/html || ( -e /var/www/html && ! -d /var/www/html ) ]]; then
+                rollback_failed=1
+            elif (( COVER_TARGET_EXISTED )); then
+                if [[ -L "$COVER_TARGET" || ( -e "$COVER_TARGET" && ! -f "$COVER_TARGET" ) \
+                    || ! -f "$BACKUP_DIR/www-index-before.html" || -L "$BACKUP_DIR/www-index-before.html" ]]; then
+                    rollback_failed=1
+                elif restore_tmp="$(mktemp /var/www/html/.index.html.rollback.XXXXXXXX)"; then
+                    if ! cp -p -- "$BACKUP_DIR/www-index-before.html" "$restore_tmp" \
+                        || ! mv -f -- "$restore_tmp" "$COVER_TARGET"; then
+                        rm -f -- "$restore_tmp"
+                        rollback_failed=1
+                    fi
+                else
+                    rollback_failed=1
+                fi
+            elif [[ -L "$COVER_TARGET" || ( -e "$COVER_TARGET" && ! -f "$COVER_TARGET" ) ]]; then
+                rollback_failed=1
+            else
+                rm -f -- "$COVER_TARGET" || rollback_failed=1
+            fi
+            if (( ! COVER_DIR_EXISTED )); then
+                rmdir -- /var/www/html >/dev/null 2>&1 || true
+            fi
+        fi
+        if [[ -n "$COVER_TEMP" ]]; then
+            rm -f -- "$COVER_TEMP" || rollback_failed=1
         fi
         if [[ "$OLD_PANEL_CONTAINER" != telemtproto ]] && docker container inspect telemtproto >/dev/null 2>&1; then
             docker rm -f telemtproto >/dev/null 2>&1 || rollback_failed=1
@@ -794,6 +841,24 @@ panel_code="$(curl --silent --show-error --fail --max-time 8 \
     --output "$panel_body" --write-out '%{http_code}' "https://$PANEL_DOMAIN:$PROXY_PORT/")"
 [[ "$panel_code" == 200 ]]
 grep -qi '<title>MTProto Proxy</title>' "$panel_body"
+
+if [[ -L /var/www/html || ( -e /var/www/html && ! -d /var/www/html ) ]]; then
+    echo "Не удалось безопасно обновить SpeedCheck: /var/www/html не является обычным каталогом." >&2
+    exit 1
+fi
+if [[ ! -d /var/www/html ]]; then
+    install -d -m 0755 /var/www/html
+fi
+if [[ -L "$COVER_TARGET" || ( -e "$COVER_TARGET" && ! -f "$COVER_TARGET" ) ]]; then
+    echo "Не удалось безопасно обновить SpeedCheck: $COVER_TARGET должен быть обычным файлом." >&2
+    exit 1
+fi
+COVER_SYNC_STARTED=1
+COVER_TEMP="$(mktemp /var/www/html/.index.html.telemtproto.XXXXXXXX)"
+install -m 0644 "$BASE_DIR/web/cover.html" "$COVER_TEMP"
+mv -f -- "$COVER_TEMP" "$COVER_TARGET"
+COVER_TEMP=""
+cmp -s -- "$BASE_DIR/web/cover.html" "$COVER_TARGET"
 
 echo "Все службы прошли проверку; закрепляю новую структуру."
 ln -sfn "$BASE_DIR/app/mtproto.sh" /usr/local/bin/mtproto

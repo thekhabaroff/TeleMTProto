@@ -128,16 +128,12 @@ def safe_extract(archive: Path, output: Path, sha: str) -> None:
 
     required = tuple(output / rel for rel in (
         ".dockerignore", ".env", ".gitignore", "compose.yaml", "Dockerfile",
-        "install.sh", "LICENSE", "README.md", "version",
+        "install.sh", "version",
         "backups/.gitkeep", "data/.gitkeep", "app/Caddyfile",
         "app/setup.sh", "app/update.sh", "app/mtproto.sh", "app/caddy.sh",
         "app/proxy.py", "app/project.py", "app/policy.py",
         "app/filter/Dockerfile", "app/filter/entrypoint.sh",
         "app/filter/prepare.sh", "app/filter/profile.lua",
-        "app/filter/README.md",
-        "app/filter/licenses/MEKO-LICENSE.txt",
-        "app/filter/licenses/MTProxyL-LICENSE.txt",
-        "app/filter/licenses/ZAPRET2-LICENSE.txt",
         "web/connect.sh", "web/page.sh", "web/server.py", "web/control.py",
         "web/config.py", "web/database.py", "web/auth.py", "web/telemt.py",
         "web/stats.py", "web/settings.py", "web/routes.py", "web/updates.py",

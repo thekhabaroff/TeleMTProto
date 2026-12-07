@@ -95,9 +95,12 @@ def apply_runtime_config(update_nginx=False, env=None, manage_proxy=True, recrea
     existing_compose = BASE_DIR / "compose.yaml"
     if not env.get("TELEMT_DATA_VOLUME") and existing_compose.is_file() and not existing_compose.is_symlink():
         existing_text = existing_compose.read_text(encoding="utf-8")
-        existing_volume = re.search(r"(?m)^\s+name:\s*([A-Za-z0-9_.-]+)\s*$", existing_text)
-        if existing_volume and existing_volume.group(1) in {"mtproto-telemt-data", "dfc-mtproto-telemt-data"}:
-            env["TELEMT_DATA_VOLUME"] = existing_volume.group(1)
+        existing_volume = re.search(
+            r"(?m)^\s+name:\s*(?:\$\{TELEMT_DATA_VOLUME:-([A-Za-z0-9_.-]+)\}|([A-Za-z0-9_.-]+))\s*$",
+            existing_text,
+        )
+        if existing_volume:
+            env["TELEMT_DATA_VOLUME"] = existing_volume.group(1) or existing_volume.group(2)
     env.setdefault("TELEMT_DATA_VOLUME", "mtproto-telemt-data")
     env["TELEMT_SECRET"] = user["secret"]
     env["PROXY_SECRET"] = build_fake_secret(user["secret"], env.get("FAKE_DOMAIN") or env.get("SERVER_IP") or "")
@@ -522,8 +525,6 @@ def sanitize_description_html(value):
             style_attr = f' style="{";".join(img_styles)}"' if img_styles else ""
             return f'<img src="{src}" alt="{alt}" loading="lazy"{style_attr}>'
         class_name = attr_value(attrs, "class").strip()
-        if class_name.startswith("dfc-"):
-            class_name = "telemtproto-" + class_name[4:]
         raw_style = attr_value(attrs, "style")
         if name == "div" and class_name == "telemtproto-message-canvas":
             width_match = re.search(r"(?:^|;)\s*width\s*:\s*([0-9]{2,4})px", raw_style, re.I)
@@ -702,7 +703,7 @@ def update_proxy_settings(data):
     env["CONNECT_DOMAIN"] = connect_domain
     env["CONNECT_PUBLIC_URL"] = connect_public_url
     if port != old_port:
-        shared_443 = port == "443" and env.get("WEB_PROXY_MODE", "native") in {"native", "dfc"} and bool(env.get("MTPROTO_LISTEN_PORT"))
+        shared_443 = port == "443" and env.get("WEB_PROXY_MODE", "native") == "native" and bool(env.get("MTPROTO_LISTEN_PORT"))
         if not mtproto_control.port_available(
             port,
             allow_shared_443=shared_443,

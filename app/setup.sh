@@ -44,8 +44,6 @@ else
 fi
 
 for required in \
-    "$PACKAGE_ROOT/README.md" \
-    "$PACKAGE_ROOT/LICENSE" \
     "$PACKAGE_ROOT/install.sh" \
     "$PACKAGE_ROOT/version" \
     "$PACKAGE_ROOT/compose.yaml" \
@@ -82,11 +80,7 @@ for required in \
     "$PACKAGE_ROOT/app/filter/Dockerfile" \
     "$PACKAGE_ROOT/app/filter/entrypoint.sh" \
     "$PACKAGE_ROOT/app/filter/prepare.sh" \
-    "$PACKAGE_ROOT/app/filter/profile.lua" \
-    "$PACKAGE_ROOT/app/filter/README.md" \
-    "$PACKAGE_ROOT/app/filter/licenses/MEKO-LICENSE.txt" \
-    "$PACKAGE_ROOT/app/filter/licenses/MTProxyL-LICENSE.txt" \
-    "$PACKAGE_ROOT/app/filter/licenses/ZAPRET2-LICENSE.txt"; do
+    "$PACKAGE_ROOT/app/filter/profile.lua"; do
     [[ -f "$required" && ! -L "$required" ]] || { echo "В пакете не найден обязательный безопасный файл: $required" >&2; exit 1; }
 done
 

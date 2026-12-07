@@ -18,7 +18,7 @@ RUN set -eux; \
     archive="/tmp/zapret2-${ZAPRET2_VERSION}.tar.gz"; \
     curl -fsSL --retry 3 "https://github.com/bol-van/zapret2/releases/download/${ZAPRET2_VERSION}/zapret2-${ZAPRET2_VERSION}.tar.gz" -o "$archive"; \
     echo "${ZAPRET2_SHA256}  ${archive}" | sha256sum -c -; \
-    mkdir -p /tmp/zapret2 /usr/local/lib/zapret2 /usr/local/share/telemtproto/filter /usr/share/licenses/zapret2 /usr/share/licenses/telemtproto/filter /usr/local/sbin; \
+    mkdir -p /tmp/zapret2 /usr/local/lib/zapret2 /usr/local/share/telemtproto/filter /usr/share/licenses/zapret2 /usr/local/sbin; \
     tar -xzf "$archive" -C /tmp/zapret2; \
     root="/tmp/zapret2/zapret2-${ZAPRET2_VERSION}"; \
     install -m 0755 "$root/binaries/$zapret_arch/nfqws2" /usr/local/bin/nfqws2; \
@@ -28,7 +28,6 @@ RUN set -eux; \
 
 COPY entrypoint.sh /usr/local/sbin/filter-entrypoint
 COPY profile.lua /usr/local/share/telemtproto/filter/profile.lua
-COPY licenses/ /usr/share/licenses/telemtproto/filter/
 RUN chmod 0755 /usr/local/sbin/filter-entrypoint
 
 ENTRYPOINT ["/usr/local/sbin/filter-entrypoint"]
