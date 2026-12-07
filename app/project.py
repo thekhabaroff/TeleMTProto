@@ -21,6 +21,7 @@ USER_AGENT = "Telemtproto-installer/1"
 MAX_ARCHIVE_BYTES = 100 * 1024 * 1024
 MAX_EXPANDED_BYTES = 512 * 1024 * 1024
 MAX_ARCHIVE_MEMBERS = 100_000
+SOURCE_ONLY_DIRS = {"docs", "tests"}
 
 
 class FetchError(RuntimeError):
@@ -99,6 +100,8 @@ def safe_extract(archive: Path, output: Path, sha: str) -> None:
                 parts = PurePosixPath(member.name).parts[1:]
                 if not parts:
                     continue
+                if parts[0] in SOURCE_ONLY_DIRS:
+                    continue
                 target = output.joinpath(*parts)
                 if not target.resolve(strict=False).is_relative_to(root):
                     raise FetchError("Путь архива выходит за каталог распаковки.")
@@ -129,10 +132,16 @@ def safe_extract(archive: Path, output: Path, sha: str) -> None:
         "backups/.gitkeep", "data/.gitkeep", "app/Caddyfile",
         "app/setup.sh", "app/update.sh", "app/mtproto.sh", "app/caddy.sh",
         "app/proxy.py", "app/project.py", "app/policy.py",
+        "app/filter/Dockerfile", "app/filter/entrypoint.sh",
+        "app/filter/prepare.sh", "app/filter/profile.lua",
+        "app/filter/README.md",
+        "app/filter/licenses/MEKO-LICENSE.txt",
+        "app/filter/licenses/MTProxyL-LICENSE.txt",
+        "app/filter/licenses/ZAPRET2-LICENSE.txt",
         "web/connect.sh", "web/page.sh", "web/server.py", "web/control.py",
         "web/config.py", "web/database.py", "web/auth.py", "web/telemt.py",
         "web/stats.py", "web/settings.py", "web/routes.py", "web/updates.py",
-        "web/changelog.json", "web/index.html", "telemt/config.toml",
+        "web/changelog.json", "web/index.html", "web/cover.html", "telemt/config.toml",
     ))
     missing = [str(path.relative_to(output)) for path in required if not path.is_file()]
     if missing:

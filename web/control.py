@@ -30,11 +30,11 @@ def panel_service_compose(panel_port=9088):
         raise ValueError("Некорректный порт панели")
     return f'''
   panel:
-    image: mtproto-panel:latest
+    image: telemtproto:latest
     build:
       context: /opt/mtproto
       dockerfile: Dockerfile
-    container_name: mtproto-panel
+    container_name: telemtproto
     restart: unless-stopped
     network_mode: host
     env_file:
@@ -100,7 +100,7 @@ def compose(*args, timeout=90):
 
 
 def container_state(service=SERVICE):
-    result = run(["docker", "inspect", "--format", "{{json .State}}", service], timeout=8)
+    result = run(["docker", "container", "inspect", "--format", "{{json .State}}", service], timeout=8)
     if result.returncode or not result.stdout.strip():
         return False, "missing"
     try:
@@ -206,7 +206,7 @@ def render_connect_page():
 def update_telemt():
     """Pull and apply the Telemt image; restore the previous local image on failure."""
     old = run([
-        "docker", "inspect", "--format", "{{.Image}}|{{.Config.Image}}", SERVICE
+        "docker", "container", "inspect", "--format", "{{.Image}}|{{.Config.Image}}", SERVICE
     ], timeout=8)
     if old.returncode or "|" not in old.stdout:
         return CommandResult(1, "", "Контейнер Telemt ещё не установлен")

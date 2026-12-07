@@ -4,7 +4,7 @@ set -eo pipefail
 
 BASE_DIR="${BASE_DIR:-/opt/mtproto}"
 ENV_FILE="${MT_PROTO_ENV_FILE:-$BASE_DIR/.env}"
-MT_CONNECT_HTML_PATH="${MT_CONNECT_HTML_PATH:-/var/www/html/mtproto-connect.html}"
+MT_CONNECT_HTML_PATH="${MT_CONNECT_HTML_PATH:-/var/www/html/connect.html}"
 if [[ ! -f "$ENV_FILE" || -L "$ENV_FILE" ]]; then
     echo "Не найден безопасный файл настроек MTProto: $ENV_FILE" >&2
     exit 1

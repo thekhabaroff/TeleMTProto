@@ -390,7 +390,7 @@ def ipinfo_geo_item(item):
     parts = []
     if country:
         parts.append(country)
-    if region and region.lower() != city.lower():
+    if region:
         parts.append(region)
     if city:
         parts.append(city)

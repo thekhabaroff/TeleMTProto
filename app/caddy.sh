@@ -42,7 +42,7 @@ docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --f
 
 telemt_ready=0
 for _ in $(seq 1 90); do
-    if [[ "$(docker inspect --format '{{.State.Health.Status}}' telemt 2>/dev/null || true)" == healthy ]]; then
+    if [[ "$(docker container inspect --format '{{.State.Health.Status}}' telemt 2>/dev/null || true)" == healthy ]]; then
         telemt_ready=1
         break
     fi
@@ -57,14 +57,14 @@ fi
 docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --force-recreate mtproto-mask
 mask_ready=0
 for _ in $(seq 1 45); do
-    if [[ "$(docker inspect --format '{{.State.Health.Status}}' mtproto-mask 2>/dev/null || true)" == healthy ]]; then
+    if [[ "$(docker container inspect --format '{{.State.Health.Status}}' caddy 2>/dev/null || true)" == healthy ]]; then
         mask_ready=1
         break
     fi
     sleep 1
 done
 if (( ! mask_ready )); then
-    docker logs --tail 100 mtproto-mask >&2 || true
+    docker logs --tail 100 caddy >&2 || true
     echo "Caddy не прошёл проверку здоровья." >&2
     exit 1
 fi

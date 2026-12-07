@@ -65,6 +65,7 @@ for required in \
     "$PACKAGE_ROOT/web/updates.py" \
     "$PACKAGE_ROOT/web/changelog.json" \
     "$PACKAGE_ROOT/web/index.html" \
+    "$PACKAGE_ROOT/web/cover.html" \
     "$PACKAGE_ROOT/app/setup.sh" \
     "$PACKAGE_ROOT/app/Caddyfile" \
     "$PACKAGE_ROOT/backups/.gitkeep" \
@@ -77,7 +78,15 @@ for required in \
     "$PACKAGE_ROOT/app/mtproto.sh" \
     "$PACKAGE_ROOT/app/proxy.py" \
     "$PACKAGE_ROOT/app/project.py" \
-    "$PACKAGE_ROOT/app/policy.py"; do
+    "$PACKAGE_ROOT/app/policy.py" \
+    "$PACKAGE_ROOT/app/filter/Dockerfile" \
+    "$PACKAGE_ROOT/app/filter/entrypoint.sh" \
+    "$PACKAGE_ROOT/app/filter/prepare.sh" \
+    "$PACKAGE_ROOT/app/filter/profile.lua" \
+    "$PACKAGE_ROOT/app/filter/README.md" \
+    "$PACKAGE_ROOT/app/filter/licenses/MEKO-LICENSE.txt" \
+    "$PACKAGE_ROOT/app/filter/licenses/MTProxyL-LICENSE.txt" \
+    "$PACKAGE_ROOT/app/filter/licenses/ZAPRET2-LICENSE.txt"; do
     [[ -f "$required" && ! -L "$required" ]] || { echo "В пакете не найден обязательный безопасный файл: $required" >&2; exit 1; }
 done
 
@@ -339,7 +348,13 @@ printf '%s\n' 'telemtproto-fresh-install-v1' > "$INSTALL_MARKER"
 chmod 0600 "$INSTALL_MARKER"
 install -d -m 0755 "$BASE_DIR/app" "$BASE_DIR/web" "$BASE_DIR/telemt" "$BASE_DIR/data" "$BASE_DIR/backups"
 install -d -m 0755 /var/www/html
-cp -a -- "$PACKAGE_ROOT/." "$BASE_DIR/"
+while IFS= read -r -d '' package_entry; do
+    package_name="${package_entry##*/}"
+    case "$package_name" in
+        .git|docs|tests) continue ;;
+    esac
+    cp -a -- "$package_entry" "$BASE_DIR/"
+done < <(find "$PACKAGE_ROOT" -mindepth 1 -maxdepth 1 -print0)
 
 python3 - "$BASE_DIR/.env" "$DOMAIN" "$PORT" "$EMAIL" <<'PY'
 from pathlib import Path
@@ -453,7 +468,7 @@ ln -sfn "$BASE_DIR/app/mtproto.sh" /usr/local/bin/mtproto
 
 rm -f -- "$INSTALL_MARKER"
 KEEP_PARTIAL=1
-install -d -m 0700 "$BASE_DIR/data/caddy" "$BASE_DIR/data/caddy-config"
+install -d -m 0700 "$BASE_DIR/data/caddy" "$BASE_DIR/data/caddy/config"
 python3 - "$BASE_DIR" <<'PY'
 import sys
 from pathlib import Path
@@ -467,7 +482,7 @@ if not server.apply_runtime_config(env=server.load_env(), manage_proxy=False):
     raise SystemExit("Не удалось сгенерировать конфигурацию Telemt и Caddy.")
 PY
 docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" config --quiet
-docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" build --pull panel
+docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" build --pull panel filter
 docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --no-deps panel
 PANEL_READY=0
 for _ in $(seq 1 30); do
@@ -478,7 +493,7 @@ for _ in $(seq 1 30); do
     sleep 1
 done
 if (( PANEL_READY == 0 )); then
-    docker logs --tail 100 mtproto-panel >&2 || true
+    docker logs --tail 100 telemtproto >&2 || true
     echo "Панель не ответила на /healthz. Проверьте: sudo mtproto logs panel" >&2
     exit 1
 fi
@@ -490,7 +505,7 @@ docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --f
 
 TELEMT_READY=0
 for _ in $(seq 1 90); do
-    telemt_health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' telemt 2>/dev/null || true)"
+    telemt_health="$(docker container inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' telemt 2>/dev/null || true)"
     if [[ "$telemt_health" == "healthy" ]]; then
         TELEMT_READY=1
         break
@@ -504,17 +519,33 @@ if (( TELEMT_READY == 0 )); then
     exit 1
 fi
 
+bash "$BASE_DIR/app/filter/prepare.sh"
+docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --force-recreate filter
+FILTER_READY=0
+for _ in $(seq 1 60); do
+    if [[ "$(docker container inspect --format '{{.State.Health.Status}}' filter 2>/dev/null || true)" == "healthy" ]]; then
+        FILTER_READY=1
+        break
+    fi
+    sleep 1
+done
+if (( FILTER_READY == 0 )); then
+    docker logs --tail 100 filter >&2 || true
+    echo "Фильтр MTProto не прошёл проверку здоровья после готовности Telemt; Caddy не запускается." >&2
+    exit 1
+fi
+
 docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --force-recreate mtproto-mask
 MASK_READY=0
 for _ in $(seq 1 30); do
-    if [[ "$(docker inspect --format '{{.State.Running}}' mtproto-mask 2>/dev/null || true)" == "true" ]]; then
+    if [[ "$(docker container inspect --format '{{.State.Running}}' caddy 2>/dev/null || true)" == "true" ]]; then
         MASK_READY=1
         break
     fi
     sleep 1
 done
 if (( MASK_READY == 0 )); then
-    docker logs --tail 100 mtproto-mask >&2 || true
+    docker logs --tail 100 caddy >&2 || true
     echo "Caddy не перешёл в рабочее состояние после готовности Telemt." >&2
     exit 1
 fi
@@ -526,18 +557,31 @@ for _ in $(seq 1 240); do
         CERT_READY=1
         break
     fi
-    if ! docker inspect --format '{{.State.Running}}' mtproto-mask 2>/dev/null | grep -qx true; then
+    if ! docker container inspect --format '{{.State.Running}}' caddy 2>/dev/null | grep -qx true; then
         break
     fi
     sleep 1
 done
 if (( CERT_READY == 0 )); then
-    docker logs --tail 100 mtproto-mask >&2 || true
+    docker logs --tail 100 caddy >&2 || true
     echo "Caddy не выпустил сертификат через TLS-ALPN на 443/tcp." >&2
     echo "Проверьте DNS, внешний доступ к 443/tcp и повторите: sudo mtproto setup" >&2
     echo "Порт 80 остаётся закрытым; DNS-01 не настраивается." >&2
     exit 1
 fi
+
+COVER_TARGET="/var/www/html/index.html"
+if [[ -L "$COVER_TARGET" || ( -e "$COVER_TARGET" && ! -f "$COVER_TARGET" ) ]]; then
+    echo "Не удалось безопасно заменить $COVER_TARGET: ожидается обычный файл." >&2
+    exit 1
+fi
+if [[ -f "$COVER_TARGET" ]] && ! cmp -s "$BASE_DIR/web/cover.html" "$COVER_TARGET"; then
+    COVER_BACKUP="$(mktemp "$BASE_DIR/backups/www-index-before.XXXXXXXX")"
+    cp -p -- "$COVER_TARGET" "$COVER_BACKUP"
+    chmod 0600 "$COVER_BACKUP"
+    echo "Предыдущий сайт сохранён: $COVER_BACKUP"
+fi
+install -m 0644 "$BASE_DIR/web/cover.html" "$COVER_TARGET"
 
 cat <<EOF
 

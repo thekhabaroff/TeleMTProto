@@ -161,7 +161,7 @@ def docker_running():
     return "telemt" in names or "mtproto-proxy" in names
 
 def proxy_process_generation():
-    result = run_cmd(["docker", "inspect", "--format", "{{.State.StartedAt}}", "telemt"], timeout=4)
+    result = run_cmd(["docker", "container", "inspect", "--format", "{{.State.StartedAt}}", "telemt"], timeout=4)
     return result.stdout.strip()
 
 def proxy_stat_key(username):
@@ -220,7 +220,7 @@ def accumulate_telemt_metric_totals(counters, process_generation=""):
                 previous_generation = rows.get(generation_key, "")
                 durable_total = max(0, safe_int(rows.get(total_key), 0))
                 if previous_generation and not process_generation:
-                    # docker inspect can be briefly unavailable while the
+                    # docker container inspect can be briefly unavailable while the
                     # container is switching generations.  Do not commit an
                     # unlabelled sample and then import it again on recovery.
                     continue
@@ -878,6 +878,26 @@ def start_proxy(recreate=True, apply_rules=True):
     ready, health = wait_for_proxy_state(True)
     if not ready:
         return False, proxy_command_error(result, f"telemt не запустился (состояние: {health})")
+    filter_args = ["up", "-d", "--no-deps"]
+    if recreate:
+        filter_args.append("--force-recreate")
+    filter_args.append("filter")
+    filter_result = mtproto_control.compose(*filter_args, timeout=120)
+    if filter_result.returncode != 0:
+        detail = (filter_result.stderr or filter_result.stdout or "").strip()
+        return False, detail[-1200:] if detail else "Не удалось запустить фильтр MTProto после готовности Telemt"
+    filter_ready = False
+    for _ in range(60):
+        status = run_cmd(["docker", "container", "inspect", "--format", "{{.State.Health.Status}}", "filter"], timeout=5)
+        if status.returncode == 0 and status.stdout.strip() == "healthy":
+            filter_ready = True
+            break
+        time.sleep(1)
+    if not filter_ready:
+        logs = run_cmd(["docker", "logs", "--tail", "30", "filter"], timeout=5)
+        detail = (logs.stderr or logs.stdout or "").strip()
+        mtproto_control.compose("stop", "--timeout", "20", "telemt", timeout=45)
+        return False, detail[-1200:] if detail else "фильтр MTProto не прошёл проверку здоровья; Telemt остановлен"
     if load_env().get("WEB_PROXY_MODE") in {"caddy", "nginx"}:
         mask_args = ["up", "-d", "--no-deps"]
         if recreate:
@@ -902,7 +922,11 @@ def stop_proxy():
             flush_traffic_snapshot()
         except Exception:
             pass
-    # Keep the mask proxy running: it also serves the external web panel.
+    # Удалить NFQUEUE/nft правила перед остановкой backend. Caddy и панель остаются работать.
+    filter_result = mtproto_control.compose("stop", "--timeout", "15", "filter", timeout=30)
+    if filter_result.returncode != 0:
+        detail = (filter_result.stderr or filter_result.stdout or "").strip()
+        return False, detail[-1200:] if detail else "Не удалось остановить фильтр MTProto"
     result = mtproto_control.compose("stop", "--timeout", "20", "telemt", timeout=45)
     if result.returncode != 0:
         return False, proxy_command_error(result, "Не удалось остановить telemt")

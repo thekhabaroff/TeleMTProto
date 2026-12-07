@@ -25,12 +25,50 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  filter:
+    image: filter:latest
+    build:
+      context: ./app/filter
+      dockerfile: Dockerfile
+    container_name: filter
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      MTPROTO_FILTER_PORT: "${PROXY_PORT:-443}"
+      MTPROTO_FILTER_QUEUE: "201"
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /run
+      - /tmp
+    stop_grace_period: 15s
+    depends_on:
+      telemt:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nft list table ip telemtproto_filter >/dev/null 2>&1 && awk '$$1 == 201 { found=1 } END { exit found ? 0 : 1 }' /proc/net/netfilter/nfnetlink_queue"]
+      interval: 10s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
   panel:
-    image: mtproto-panel:latest
+    image: telemtproto:latest
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: mtproto-panel
+    container_name: telemtproto
     restart: unless-stopped
     network_mode: host
     env_file:
@@ -67,7 +105,7 @@ services:
 
   mtproto-mask:
     image: caddy:latest
-    container_name: mtproto-mask
+    container_name: caddy
     restart: unless-stopped
     network_mode: host
     env_file:
@@ -83,8 +121,8 @@ services:
     volumes:
       - ./app/Caddyfile:/etc/caddy/Caddyfile:ro
       - /var/www/html:/var/www/html:ro
-      - ./data/caddy:/data
-      - ./data/caddy-config:/config
+      - ./data/caddy:/data/caddy
+      - ./data/caddy/config:/config/caddy
     read_only: true
     tmpfs:
       - /tmp
@@ -92,6 +130,8 @@ services:
       - no-new-privileges:true
     depends_on:
       telemt:
+        condition: service_healthy
+      filter:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "caddy", "validate", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]

@@ -9,14 +9,25 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from config import load_env, run_cmd, safe_int
+from config import BASE_DIR, load_env, run_cmd, safe_int
 from database import stat_get, stat_set
 
 PANEL_CHANGELOG = json.loads(
     Path(__file__).with_name("changelog.json").read_text(encoding="utf-8")
 )
 
-PANEL_VERSION = "1.3.1"
+def read_project_version(base_dir=None):
+    roots = [Path(base_dir)] if base_dir is not None else [BASE_DIR, Path(__file__).resolve().parents[1]]
+    for root in roots:
+        version_file = root / "version"
+        if version_file.is_file():
+            version = version_file.read_text(encoding="utf-8").strip()
+            if version:
+                return version
+    return "unknown"
+
+
+PANEL_VERSION = read_project_version()
 
 TELEMT_UPDATE_LOCK = threading.Lock()
 
@@ -275,7 +286,7 @@ def telemt_current_metadata():
     env = load_env()
     tag = env.get("TELEMT_IMAGE_TAG") or "latest"
     image_ref = f"ghcr.io/telemt/telemt:{tag}"
-    inspect = run_cmd(["docker", "inspect", "telemt", "--format", "{{.Config.Image}}|{{.Image}}|{{.State.Running}}|{{.State.StartedAt}}"], timeout=5)
+    inspect = run_cmd(["docker", "container", "inspect", "telemt", "--format", "{{.Config.Image}}|{{.Image}}|{{.State.Running}}|{{.State.StartedAt}}"], timeout=5)
     image = image_ref
     image_id = ""
     running = False

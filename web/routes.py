@@ -166,9 +166,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"ok": True})
             return
         if path == "/connect":
-            self.send_disk_html("/var/www/html/mtproto-connect.html")
+            self.send_disk_html("/var/www/html/connect.html")
             return
-        if path in ("/__mtproto_cover", "/__dfc_cover"):
+        if path in ("/__telemtproto_cover", "/__mtproto_cover", "/__dfc_cover"):
             self.send_disk_html("/var/www/html/mtproto-cover/index.html")
             return
         if path in ("/", "/auth/login", "/setup"):

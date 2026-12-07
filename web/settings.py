@@ -522,15 +522,17 @@ def sanitize_description_html(value):
             style_attr = f' style="{";".join(img_styles)}"' if img_styles else ""
             return f'<img src="{src}" alt="{alt}" loading="lazy"{style_attr}>'
         class_name = attr_value(attrs, "class").strip()
+        if class_name.startswith("dfc-"):
+            class_name = "telemtproto-" + class_name[4:]
         raw_style = attr_value(attrs, "style")
-        if name == "div" and class_name == "dfc-message-canvas":
+        if name == "div" and class_name == "telemtproto-message-canvas":
             width_match = re.search(r"(?:^|;)\s*width\s*:\s*([0-9]{2,4})px", raw_style, re.I)
             height_match = re.search(r"(?:^|;)\s*min-height\s*:\s*([0-9]{1,4})px", raw_style, re.I)
             width_px = max(320, min(5000, int(width_match.group(1)))) if width_match else 0
             height_px = max(180, min(5000, int(height_match.group(1)))) if height_match else 180
             width_style = f"width:{width_px}px;" if width_px else ""
-            return f'<div class="dfc-message-canvas" style="position:relative;{width_style}min-height:{height_px}px">'
-        if name == "span" and class_name == "dfc-image-box":
+            return f'<div class="telemtproto-message-canvas" style="position:relative;{width_style}min-height:{height_px}px">'
+        if name == "span" and class_name == "telemtproto-image-box":
             left_match = re.search(r"(?:^|;)\s*left\s*:\s*(-?[0-9]{1,4}(?:\.[0-9]{1,3})?)(%|px)", raw_style, re.I)
             top_match = re.search(r"(?:^|;)\s*top\s*:\s*(-?[0-9]{1,4}(?:\.[0-9]{1,3})?)px", raw_style, re.I)
             transform_match = re.search(r"(?:^|;)\s*transform\s*:\s*(translateX\(-(?:50|100)%\))", raw_style, re.I)
@@ -545,8 +547,8 @@ def sanitize_description_html(value):
             transform = f";transform:{transform_match.group(1)}" if transform_match else ""
             object_id = attr_value(attrs, "data-object-id").strip()
             object_attr = f' data-object-id="{object_id}"' if re.fullmatch(r"[A-Za-z0-9_-]{6,80}", object_id) else ""
-            return f'<span class="dfc-image-box"{object_attr} style="position:absolute;left:{left_value};top:{top_value}px{transform}">'
-        if name == "span" and class_name == "dfc-text-box":
+            return f'<span class="telemtproto-image-box"{object_attr} style="position:absolute;left:{left_value};top:{top_value}px{transform}">'
+        if name == "span" and class_name == "telemtproto-text-box":
             left_match = re.search(r"(?:^|;)\s*left\s*:\s*(-?[0-9]{1,4}(?:\.[0-9]{1,3})?)(%|px)", raw_style, re.I)
             top_match = re.search(r"(?:^|;)\s*top\s*:\s*(-?[0-9]{1,4}(?:\.[0-9]{1,3})?)px", raw_style, re.I)
             width_match = re.search(r"(?:^|;)\s*width\s*:\s*([0-9]{1,4}(?:\.[0-9]{1,3})?)(%|px)", raw_style, re.I)
@@ -568,7 +570,7 @@ def sanitize_description_html(value):
             align = f";text-align:{align_match.group(1).lower()}" if align_match else ""
             object_id = attr_value(attrs, "data-object-id").strip()
             object_attr = f' data-object-id="{object_id}"' if re.fullmatch(r"[A-Za-z0-9_-]{6,80}", object_id) else ""
-            return f'<span class="dfc-text-box"{object_attr} style="position:absolute;left:{left_value};top:{top_value}px;width:{width}{align}">'
+            return f'<span class="telemtproto-text-box"{object_attr} style="position:absolute;left:{left_value};top:{top_value}px;width:{width}{align}">'
         safe_styles = []
         style_match = re.search(r"style\s*=\s*(\"([^\"]*)\"|'([^']*)'|([^\s>]+))", attrs or "", re.I | re.S)
         style = ""
@@ -616,7 +618,7 @@ def sanitize_description_html(value):
         if family:
             safe_styles.append(f"font-family:{family.group(1).strip()}")
         tag = "span" if name == "font" else name
-        class_attr = ' class="dfc-text-content"' if name == "span" and class_name == "dfc-text-content" else ""
+        class_attr = ' class="telemtproto-text-content"' if name == "span" and class_name == "telemtproto-text-content" else ""
         style_attr = f' style="{";".join(safe_styles)}"' if safe_styles else ""
         return f"<{tag}{class_attr}{style_attr}>"
 

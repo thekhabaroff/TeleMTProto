@@ -132,7 +132,7 @@ def assert_existing_compose(path):
     if (
         services.count("telemt") != 1
         or services.count("panel") != 1
-        or any(item not in {"telemt", "panel", "mtproto-mask"} for item in services)
+        or any(item not in {"telemt", "panel", "mtproto-mask", "filter"} for item in services)
     ):
         raise RuntimeError("unexpected service in the MTProto Compose file")
 

@@ -2,6 +2,8 @@ FROM docker:cli AS docker_cli
 
 FROM python:latest
 
+LABEL org.opencontainers.image.title="TeleMTProto panel"
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends bash ca-certificates iproute2 openssl \
     && rm -rf /var/lib/apt/lists/*

@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f7fb">
+  <meta name="description" content="Демонстрационная страница проверки скорости интернет-соединения.">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <title>SpeedCheck — проверка соединения</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%233b82f6'/%3E%3Cpath d='M9 24c13-12 33-12 46 0M17 33c9-8 21-8 30 0M25 42c4-4 10-4 14 0M32 51h.1' fill='none' stroke='white' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #10213b;
+      --muted: #718096;
+      --blue: #2563eb;
+      --cyan: #16b8c4;
+      --line: #e5ebf3;
+      --surface: #fff;
+      --page: #f4f7fb;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    * { box-sizing: border-box; }
+    html { min-width: 320px; background: var(--page); }
+    body { margin: 0; color: var(--ink); background: var(--page); }
+    button { font: inherit; }
+    a { color: inherit; text-decoration: none; }
+    .shell { width: min(1080px, calc(100% - 40px)); margin: 0 auto; }
+    .topbar { height: 76px; background: rgba(255,255,255,.88); border-bottom: 1px solid var(--line); }
+    .topbar-inner { height: 100%; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+    .brand { display: inline-flex; align-items: center; gap: 11px; font-size: 18px; font-weight: 760; letter-spacing: -.04em; }
+    .brand-icon { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 12px; color: white; background: linear-gradient(140deg, #38bdf8, #2563eb 72%); box-shadow: 0 7px 18px #2563eb30; }
+    .brand-icon svg { width: 22px; height: 22px; }
+    .brand em { color: var(--blue); font-style: normal; }
+    .nav { display: flex; align-items: center; gap: 28px; color: #52627a; font-size: 13px; }
+    .nav a:hover { color: var(--blue); }
+    .top-tag { padding: 9px 13px; border: 1px solid #dce7f8; border-radius: 999px; color: #315b9f; background: #f6f9ff; font-size: 11px; font-weight: 650; }
+    .hero { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 54px; padding: 76px 0 72px; }
+    .eyebrow { display: inline-flex; align-items: center; gap: 8px; color: #2870d8; font-size: 11px; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
+    .eyebrow::before { width: 20px; height: 2px; content: ""; border-radius: 2px; background: var(--cyan); }
+    h1 { max-width: 540px; margin: 17px 0 17px; font-size: clamp(38px, 5vw, 59px); line-height: 1.04; letter-spacing: -.06em; }
+    h1 span { color: var(--blue); }
+    .intro { max-width: 480px; margin: 0; color: var(--muted); font-size: 15px; line-height: 1.8; }
+    .assurances { display: flex; flex-wrap: wrap; gap: 15px 20px; margin-top: 26px; color: #53657d; font-size: 12px; }
+    .assurances span { display: inline-flex; align-items: center; gap: 7px; }
+    .check { color: #13a98c; font-weight: 800; }
+    .test-card { position: relative; overflow: hidden; padding: 27px; border: 1px solid #e5ebf4; border-radius: 22px; background: var(--surface); box-shadow: 0 22px 55px #17345d12; }
+    .test-card::before { position: absolute; width: 180px; height: 180px; top: -112px; right: -70px; border-radius: 50%; content: ""; background: #e8f4ff; }
+    .card-head { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 19px; border-bottom: 1px solid var(--line); }
+    .card-title { font-size: 14px; font-weight: 720; }
+    .ready { display: inline-flex; align-items: center; gap: 7px; color: #16856d; font-size: 11px; font-weight: 650; }
+    .ready i { width: 7px; height: 7px; border-radius: 50%; background: #20bd96; box-shadow: 0 0 0 4px #20bd961a; }
+    .meter { display: grid; place-items: center; padding: 27px 0 20px; }
+    .dial { width: 170px; height: 170px; display: grid; place-items: center; border: 12px solid #eaf0f8; border-bottom-color: #4c9cf0; border-left-color: #4c9cf0; border-radius: 50%; transform: rotate(-45deg); }
+    .dial-inner { width: 100%; height: 100%; display: grid; place-content: center; text-align: center; transform: rotate(45deg); }
+    .dial-value { font-size: 37px; font-weight: 760; letter-spacing: -.06em; }
+    .dial-unit { margin-top: -2px; color: var(--muted); font-size: 12px; }
+    .metrics { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--line); border-radius: 13px; background: #fbfcfe; }
+    .metric { padding: 13px 8px; text-align: center; }
+    .metric + .metric { border-left: 1px solid var(--line); }
+    .metric-label { color: var(--muted); font-size: 10px; }
+    .metric-value { margin-top: 5px; font-size: 17px; font-weight: 700; }
+    .metric-value small { color: var(--muted); font-size: 10px; font-weight: 500; }
+    .start { width: 100%; min-height: 48px; margin-top: 17px; border: 0; border-radius: 12px; color: white; background: linear-gradient(100deg, #2f80ed, #2563eb); box-shadow: 0 9px 20px #2563eb26; cursor: pointer; font-size: 13px; font-weight: 700; transition: transform .16s ease, filter .16s ease; }
+    .start:hover { transform: translateY(-1px); filter: brightness(1.05); }
+    .start:focus-visible { outline: 3px solid #83c5ff; outline-offset: 3px; }
+    .start:active { transform: translateY(0); }
+    .message { min-height: 20px; margin: 12px 0 0; color: #65758b; text-align: center; font-size: 11px; line-height: 1.5; }
+    .section { padding: 29px 0 67px; }
+    .section-head { margin-bottom: 20px; text-align: center; }
+    h2 { margin: 0; font-size: 25px; letter-spacing: -.04em; }
+    .section-head p { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+    .features { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .feature { padding: 20px; border: 1px solid var(--line); border-radius: 15px; background: #fff; }
+    .feature-icon { width: 36px; height: 36px; display: grid; place-items: center; margin-bottom: 15px; border-radius: 11px; color: var(--blue); background: #edf5ff; }
+    .feature-icon svg { width: 18px; height: 18px; }
+    .feature h3 { margin: 0 0 7px; font-size: 14px; }
+    .feature p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
+    .demo-note { margin: 0 auto 25px; padding: 12px 15px; border: 1px solid #f2dfb3; border-radius: 11px; color: #765d29; background: #fff9e9; text-align: center; font-size: 11px; line-height: 1.6; }
+    footer { padding: 23px 0; border-top: 1px solid var(--line); color: #7a8799; background: #fff; font-size: 11px; }
+    .footer-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    @media (max-width: 760px) {
+      .nav { display: none; }
+      .hero { grid-template-columns: 1fr; gap: 31px; padding: 57px 0 53px; }
+      .test-card { max-width: 540px; width: 100%; margin: 0 auto; }
+      .features { grid-template-columns: 1fr; }
+      .feature { display: grid; grid-template-columns: 42px 1fr; column-gap: 13px; }
+      .feature-icon { grid-row: span 2; margin: 0; }
+      .feature h3 { align-self: end; }
+      .feature p { align-self: start; }
+      .section { padding-bottom: 45px; }
+    }
+    @media (max-width: 430px) {
+      .shell { width: min(100% - 30px, 1080px); }
+      .topbar { height: 66px; }
+      .top-tag { padding: 8px 10px; font-size: 10px; }
+      .test-card { padding: 20px 16px; }
+      .dial { width: 150px; height: 150px; }
+      .footer-inner { align-items: flex-start; flex-direction: column; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="brand" href="#top" aria-label="SpeedCheck — наверх">
+        <span class="brand-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M2.5 8.8a15 15 0 0 1 19 0M5.8 12.2a10 10 0 0 1 12.4 0M9.2 15.6a5 5 0 0 1 5.6 0M12 19.3h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+        <span>Speed<em>Check</em></span>
+      </a>
+      <nav class="nav" aria-label="Навигация">
+        <a href="#about">О сервисе</a>
+        <a href="#how">Как это работает</a>
+      </nav>
+      <span class="top-tag">Проверка соединения</span>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="shell hero" aria-labelledby="main-title">
+      <div>
+        <div class="eyebrow">Быстро · Просто · Онлайн</div>
+        <h1 id="main-title">Проверьте скорость <span>соединения</span></h1>
+        <p class="intro">Посмотрите основные показатели подключения в одном месте. Для точных результатов учитывайте нагрузку сети и выбранный сервер.</p>
+        <div class="assurances">
+          <span><b class="check">✓</b> Без регистрации</span>
+          <span><b class="check">✓</b> Работает в браузере</span>
+        </div>
+      </div>
+
+      <section class="test-card" aria-label="Демонстрационная панель теста скорости">
+        <div class="card-head">
+          <span class="card-title">Тест скорости интернета</span>
+          <span class="ready"><i aria-hidden="true"></i> Готово</span>
+        </div>
+        <div class="meter" aria-hidden="true">
+          <div class="dial"><div class="dial-inner"><span class="dial-value">—</span><span class="dial-unit">Мбит/с</span></div></div>
+        </div>
+        <div class="metrics" aria-label="Показатели теста">
+          <div class="metric"><div class="metric-label">Загрузка</div><div class="metric-value">— <small>Мбит/с</small></div></div>
+          <div class="metric"><div class="metric-label">Отдача</div><div class="metric-value">— <small>Мбит/с</small></div></div>
+          <div class="metric"><div class="metric-label">Задержка</div><div class="metric-value">— <small>мс</small></div></div>
+        </div>
+        <button class="start" id="start-test" type="button">Начать проверку</button>
+        <p class="message" id="test-message" aria-live="polite">Нажмите кнопку, чтобы посмотреть демонстрацию интерфейса.</p>
+      </section>
+    </section>
+
+    <section class="shell section" id="about">
+      <div class="demo-note">Технические работы: фактические скорость и задержка могут быть не точными.</div>
+      <div class="section-head" id="how">
+        <h2>Что показывает тест скорости</h2>
+        <p>Три параметра помогают оценить качество интернет-соединения.</p>
+      </div>
+      <div class="features">
+        <article class="feature">
+          <span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 17V7m0 10 4-4 3 2 6-7 3 2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          <h3>Скорость загрузки</h3>
+          <p>Показывает, как быстро данные поступают на ваше устройство.</p>
+        </article>
+        <article class="feature">
+          <span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 4v13m0 0 5-5m-5 5-5-5M4 20h16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          <h3>Скорость отдачи</h3>
+          <p>Описывает скорость отправки данных из вашей сети.</p>
+        </article>
+        <article class="feature">
+          <span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          <h3>Задержка</h3>
+          <p>Показывает время отклика между устройством и сервером.</p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="shell footer-inner"><span>© SpeedCheck</span><span>Информационная страница о скорости интернет-соединения</span></div>
+  </footer>
+  <script>
+    document.getElementById('start-test').addEventListener('click', function () {
+      document.getElementById('test-message').textContent = 'Ошибка сетевого замера!';
+    });
+  </script>
+</body>
+</html>

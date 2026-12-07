@@ -15,14 +15,35 @@ NEW_COMMIT="${2:-local-build}"
 }
 PACKAGE_ROOT="$(cd -- "$PACKAGE_ROOT" && pwd -P)"
 BASE_DIR="/opt/mtproto"
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 BACKUP_DIR="$BASE_DIR/backups/structure-migration-$STAMP"
 OLD_COMPOSE=""
 OLD_CLI_TARGET=""
 OLD_CLI_PRESENT=0
+OLD_PANEL_CONTAINER=""
 OLD_PANEL_IMAGE=""
+OLD_PANEL_IMAGE_REF=""
+OLD_PANEL_RUNNING=0
+OLD_PANEL_TAG_PRESENT=0
+OLD_PANEL_TAG_IMAGE=""
+OLD_PANEL_LEGACY_TAG_IMAGE=""
+OLD_MEKO_IMAGE=""
+OLD_FILTER_IMAGE=""
+OLD_MASK_CONTAINER=""
+OLD_MASK_IMAGE=""
+OLD_MASK_RUNNING=0
+OLD_FILTER_RUNNING=0
+OLD_FILTER_CONTAINER=""
+OLD_FILTER_SERVICE=""
+OLD_FILTER_IMAGE_REF=""
+OLD_FILTER_MODULE_PRESENT=0
+OLD_FILTER_TAG_PRESENT=0
+OLD_FILTER_TAG_IMAGE=""
+OLD_FILTER_MODULES_FILE_PRESENT=0
+OLD_FILTER_SYSCTL_FILE_PRESENT=0
 OLD_CADDY_DATA_VOLUME=""
 OLD_CADDY_CONFIG_VOLUME=""
+OLD_CADDY_NESTED_CONFIG_PRESENT=0
 DB_SOURCE_REL=""
 MUTATION_STARTED=0
 COMMITTED=0
@@ -45,8 +66,13 @@ for rel in \
     .dockerignore .gitignore compose.yaml Dockerfile install.sh LICENSE README.md version \
     app/Caddyfile app/mtproto.sh app/project.py app/setup.sh app/update.sh app/caddy.sh app/proxy.py app/policy.py \
     web/server.py web/control.py web/config.py web/database.py web/auth.py web/telemt.py web/stats.py \
-    web/settings.py web/routes.py web/updates.py web/changelog.json web/index.html web/connect.sh web/page.sh \
-    telemt/config.toml data/.gitkeep backups/.gitkeep; do
+    web/settings.py web/routes.py web/updates.py web/changelog.json web/index.html web/cover.html web/connect.sh web/page.sh \
+    telemt/config.toml data/.gitkeep backups/.gitkeep \
+    app/filter/Dockerfile app/filter/entrypoint.sh app/filter/prepare.sh \
+    app/filter/profile.lua app/filter/README.md \
+    app/filter/licenses/MEKO-LICENSE.txt \
+    app/filter/licenses/MTProxyL-LICENSE.txt \
+    app/filter/licenses/ZAPRET2-LICENSE.txt; do
     source="$PACKAGE_ROOT/$rel"
     [[ -f "$source" && ! -L "$source" ]] || {
         echo "В пакете не найден безопасный обязательный файл: $rel" >&2
@@ -60,6 +86,19 @@ for rel in .env compose.yaml compose docker-compose.yml app web data telemt; do
         exit 1
     }
 done
+for path in "$BASE_DIR/data/caddy" "$BASE_DIR/data/caddy-config" "$BASE_DIR/data/caddy/config" \
+    "$BASE_DIR/data/caddy/caddy" "$BASE_DIR/data/caddy/config/caddy"; do
+    [[ ! -L "$path" ]] || {
+        echo "Отказ: путь $path является символической ссылкой." >&2
+        exit 1
+    }
+    [[ ! -e "$path" || -d "$path" ]] || {
+        echo "Отказ: путь $path существует, но не является каталогом." >&2
+        exit 1
+    }
+done
+[[ -d "$BASE_DIR/data/caddy/config" ]] && OLD_CADDY_NESTED_CONFIG_PRESENT=1
+[[ -d "$BASE_DIR/app/filter" && ! -L "$BASE_DIR/app/filter" ]] && OLD_FILTER_MODULE_PRESENT=1
 
 if [[ -e /usr/local/bin/mtproto || -L /usr/local/bin/mtproto ]]; then
     if [[ -L /usr/local/bin/mtproto ]]; then
@@ -90,40 +129,209 @@ fi
     exit 1
 }
 
+# Only migrate containers that belong to this exact Compose installation.
+for candidate in telemtproto mtproto-panel; do
+    if docker container inspect "$candidate" >/dev/null 2>&1; then
+        candidate_project="$(docker container inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' "$candidate" 2>/dev/null || true)"
+        candidate_service="$(docker container inspect --format '{{ index .Config.Labels "com.docker.compose.service" }}' "$candidate" 2>/dev/null || true)"
+        candidate_dir="$(docker container inspect --format '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}' "$candidate" 2>/dev/null || true)"
+        if [[ "$candidate_project" != mtproto || "$candidate_service" != panel || "$candidate_dir" != "$BASE_DIR" ]]; then
+            echo "Контейнер $candidate уже занят другой установкой; переименование панели отменено без изменений." >&2
+            exit 1
+        fi
+        if [[ -n "$OLD_PANEL_CONTAINER" ]]; then
+            echo "Одновременно найдены контейнеры telemtproto и mtproto-panel. Устраните неоднозначность вручную; службы не изменены." >&2
+            exit 1
+        fi
+        OLD_PANEL_CONTAINER="$candidate"
+        [[ "$(docker container inspect --format '{{.State.Running}}' "$candidate" 2>/dev/null || true)" == true ]] && OLD_PANEL_RUNNING=1
+        OLD_PANEL_IMAGE="$(docker container inspect --format '{{.Image}}' "$candidate" 2>/dev/null || true)"
+        OLD_PANEL_IMAGE_REF="$(docker container inspect --format '{{.Config.Image}}' "$candidate" 2>/dev/null || true)"
+    fi
+done
+
+for candidate in caddy mtproto-mask; do
+    if docker container inspect "$candidate" >/dev/null 2>&1; then
+        candidate_project="$(docker container inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' "$candidate" 2>/dev/null || true)"
+        candidate_service="$(docker container inspect --format '{{ index .Config.Labels "com.docker.compose.service" }}' "$candidate" 2>/dev/null || true)"
+        candidate_dir="$(docker container inspect --format '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}' "$candidate" 2>/dev/null || true)"
+        if [[ "$candidate_project" != mtproto || "$candidate_service" != mtproto-mask || "$candidate_dir" != "$BASE_DIR" ]]; then
+            echo "Контейнер $candidate уже занят другой установкой; переименование Caddy отменено без изменений." >&2
+            exit 1
+        fi
+        if [[ -n "$OLD_MASK_CONTAINER" ]]; then
+            echo "Одновременно найдены контейнеры caddy и mtproto-mask. Устраните неоднозначность вручную; службы не изменены." >&2
+            exit 1
+        fi
+        OLD_MASK_CONTAINER="$candidate"
+        [[ "$(docker container inspect --format '{{.State.Running}}' "$candidate" 2>/dev/null || true)" == true ]] && OLD_MASK_RUNNING=1
+        OLD_MASK_IMAGE="$(docker container inspect --format '{{.Image}}' "$candidate" 2>/dev/null || true)"
+    fi
+done
+
+OLD_PANEL_TAG_IMAGE="$(docker image inspect --format '{{.Id}}' telemtproto:latest 2>/dev/null || true)"
+if [[ -n "$OLD_PANEL_TAG_IMAGE" ]]; then
+    OLD_PANEL_TAG_PRESENT=1
+    panel_tag_title="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.title"}}' telemtproto:latest 2>/dev/null || true)"
+    if [[ "$OLD_PANEL_TAG_IMAGE" != "$OLD_PANEL_IMAGE" && "$panel_tag_title" != "TeleMTProto panel" ]]; then
+        echo "Образ telemtproto:latest уже принадлежит другой сборке. Освободите имя или переименуйте образ; установка не изменена." >&2
+        exit 1
+    fi
+fi
+if [[ "$OLD_PANEL_CONTAINER" == telemtproto && "$OLD_PANEL_IMAGE_REF" == telemtproto:latest \
+    && "$OLD_PANEL_TAG_PRESENT" == 1 && "$OLD_PANEL_TAG_IMAGE" != "$OLD_PANEL_IMAGE" ]]; then
+    echo "Контейнер telemtproto запущен не из текущего telemtproto:latest. Согласуйте тег и контейнер перед обновлением." >&2
+    exit 1
+fi
+OLD_PANEL_LEGACY_TAG_IMAGE="$(docker image inspect --format '{{.Id}}' mtproto-panel:latest 2>/dev/null || true)"
+
+for candidate in filter mtproto-filter; do
+    if docker container inspect "$candidate" >/dev/null 2>&1; then
+        candidate_project="$(docker container inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' "$candidate" 2>/dev/null || true)"
+        candidate_service="$(docker container inspect --format '{{ index .Config.Labels "com.docker.compose.service" }}' "$candidate" 2>/dev/null || true)"
+        candidate_dir="$(docker container inspect --format '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}' "$candidate" 2>/dev/null || true)"
+        if [[ "$candidate_project" != mtproto || "$candidate_service" != "$candidate" || "$candidate_dir" != "$BASE_DIR" ]]; then
+            echo "Контейнер $candidate уже занят другой установкой; переименование фильтра отменено без изменений." >&2
+            exit 1
+        fi
+        if [[ -n "$OLD_FILTER_CONTAINER" ]]; then
+            echo "Одновременно найдены контейнеры filter и mtproto-filter. Устраните неоднозначность вручную; службы не изменены." >&2
+            exit 1
+        fi
+        OLD_FILTER_CONTAINER="$candidate"
+        OLD_FILTER_SERVICE="$candidate_service"
+        OLD_FILTER_RUNNING=0
+        [[ "$(docker container inspect --format '{{.State.Running}}' "$candidate" 2>/dev/null || true)" == true ]] && OLD_FILTER_RUNNING=1
+        OLD_FILTER_IMAGE="$(docker container inspect --format '{{.Image}}' "$candidate" 2>/dev/null || true)"
+        OLD_FILTER_IMAGE_REF="$(docker container inspect --format '{{.Config.Image}}' "$candidate" 2>/dev/null || true)"
+    fi
+done
+
+OLD_FILTER_TAG_IMAGE="$(docker image inspect --format '{{.Id}}' filter:latest 2>/dev/null || true)"
+if [[ -n "$OLD_FILTER_TAG_IMAGE" ]]; then
+    OLD_FILTER_TAG_PRESENT=1
+    filter_tag_title="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.title"}}' filter:latest 2>/dev/null || true)"
+    if [[ "$OLD_FILTER_TAG_IMAGE" != "$OLD_FILTER_IMAGE" && "$filter_tag_title" != "TeleMTProto filter" ]]; then
+        echo "Образ filter:latest уже принадлежит другой сборке. Освободите имя или переименуйте образ; установка не изменена." >&2
+        exit 1
+    fi
+fi
+if [[ "$OLD_FILTER_CONTAINER" == filter && "$OLD_FILTER_IMAGE_REF" == filter:latest \
+    && "$OLD_FILTER_TAG_PRESENT" == 1 && "$OLD_FILTER_TAG_IMAGE" != "$OLD_FILTER_IMAGE" ]]; then
+    echo "Контейнер filter запущен не из текущего filter:latest. Сначала согласуйте тег и контейнер; установка не изменена." >&2
+    exit 1
+fi
+expected_modules=$'nf_conntrack\nnf_conntrack_netlink\nnfnetlink_queue'
+expected_sysctl='net.netfilter.nf_conntrack_acct=1'
+for host_file in /etc/modules-load.d/telemtproto_filter.conf /etc/sysctl.d/90-telemtproto_filter.conf; do
+    [[ -e "$host_file" || -L "$host_file" ]] || continue
+    [[ -f "$host_file" && ! -L "$host_file" ]] || {
+        echo "Файл $host_file занят ссылкой или не является обычным файлом; обновление отменено." >&2
+        exit 1
+    }
+    case "$host_file" in
+        */modules-load.d/*) expected="$expected_modules"; OLD_FILTER_MODULES_FILE_PRESENT=1 ;;
+        */sysctl.d/*) expected="$expected_sysctl"; OLD_FILTER_SYSCTL_FILE_PRESENT=1 ;;
+    esac
+    if [[ "$(cat -- "$host_file")" != "$expected" ]]; then
+        echo "Файл $host_file уже содержит другие настройки; обновление отменено без изменений." >&2
+        exit 1
+    fi
+done
+
 install -d -m 0700 "$BACKUP_DIR" "$BACKUP_DIR/legacy-root" "$BACKUP_DIR/caddy-data" "$BACKUP_DIR/caddy-config" "$BACKUP_DIR/telemt"
 cp -p -- "$BASE_DIR/.env" "$BACKUP_DIR/.env"
 chmod 0600 "$BACKUP_DIR/.env"
-tar -C "$BASE_DIR" --exclude='./backups' -czf "$BACKUP_DIR/project-before.tar.gz" .
+tar -C "$BASE_DIR" --exclude='./backups' --exclude='./telemt/mtproto.db*' \
+    --exclude='./data/mtproto.db*' --exclude='./mtproto.db*' -czf "$BACKUP_DIR/project-before.tar.gz" .
 chmod 0600 "$BACKUP_DIR/project-before.tar.gz"
 
-OLD_PANEL_IMAGE="$(docker inspect --format '{{.Image}}' mtproto-panel 2>/dev/null || true)"
-OLD_PANEL_RUNNING=0
+OLD_MEKO_IMAGE="$(docker container inspect --format '{{.Image}}' mtproto-meko 2>/dev/null || true)"
 OLD_TELEMT_RUNNING=0
-OLD_MASK_RUNNING=0
-[[ "$(docker inspect --format '{{.State.Running}}' mtproto-panel 2>/dev/null || true)" == true ]] && OLD_PANEL_RUNNING=1
-[[ "$(docker inspect --format '{{.State.Running}}' telemt 2>/dev/null || true)" == true ]] && OLD_TELEMT_RUNNING=1
-[[ "$(docker inspect --format '{{.State.Running}}' mtproto-mask 2>/dev/null || true)" == true ]] && OLD_MASK_RUNNING=1
-OLD_CADDY_DATA_VOLUME="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' mtproto-mask 2>/dev/null || true)"
-OLD_CADDY_CONFIG_VOLUME="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/config"}}{{.Name}}{{end}}{{end}}' mtproto-mask 2>/dev/null || true)"
-if [[ -n "$OLD_PANEL_IMAGE" ]]; then
-    docker tag "$OLD_PANEL_IMAGE" "mtproto-panel:rollback-$STAMP"
+OLD_MEKO_RUNNING=0
+[[ "$(docker container inspect --format '{{.State.Running}}' telemt 2>/dev/null || true)" == true ]] && OLD_TELEMT_RUNNING=1
+[[ "$(docker container inspect --format '{{.State.Running}}' mtproto-meko 2>/dev/null || true)" == true ]] && OLD_MEKO_RUNNING=1
+if [[ -n "$OLD_MASK_CONTAINER" ]]; then
+    OLD_CADDY_DATA_VOLUME="$(docker container inspect --format '{{range .Mounts}}{{if or (eq .Destination "/data") (eq .Destination "/data/caddy")}}{{.Name}}{{end}}{{end}}' "$OLD_MASK_CONTAINER" 2>/dev/null || true)"
+    OLD_CADDY_CONFIG_VOLUME="$(docker container inspect --format '{{range .Mounts}}{{if or (eq .Destination "/config") (eq .Destination "/config/caddy")}}{{.Name}}{{end}}{{end}}' "$OLD_MASK_CONTAINER" 2>/dev/null || true)"
 fi
-if docker inspect mtproto-mask >/dev/null 2>&1; then
-    docker cp mtproto-mask:/data/. "$BACKUP_DIR/caddy-data/" >/dev/null
-    docker cp mtproto-mask:/config/. "$BACKUP_DIR/caddy-config/" >/dev/null 2>&1 || true
+if [[ -n "$OLD_PANEL_IMAGE" ]]; then
+    docker tag "$OLD_PANEL_IMAGE" "telemtproto:rollback-$STAMP"
+fi
+if (( OLD_PANEL_TAG_PRESENT )); then
+    docker tag "$OLD_PANEL_TAG_IMAGE" "telemtproto:previous-$STAMP"
+fi
+if [[ -n "$OLD_MEKO_IMAGE" ]]; then
+    docker tag "$OLD_MEKO_IMAGE" "mtproto-meko:rollback-$STAMP"
+fi
+if [[ -n "$OLD_FILTER_IMAGE" ]]; then
+    docker tag "$OLD_FILTER_IMAGE" "filter:rollback-$STAMP"
+fi
+if (( OLD_FILTER_TAG_PRESENT )); then
+    docker tag "$OLD_FILTER_TAG_IMAGE" "filter:previous-$STAMP"
+fi
+if [[ -n "$OLD_MASK_IMAGE" ]]; then
+    docker tag "$OLD_MASK_IMAGE" "caddy:rollback-$STAMP"
+fi
+if [[ -n "$OLD_MASK_CONTAINER" ]]; then
+    docker cp "$OLD_MASK_CONTAINER:/data/." "$BACKUP_DIR/caddy-data/" >/dev/null
+    docker cp "$OLD_MASK_CONTAINER:/config/." "$BACKUP_DIR/caddy-config/" >/dev/null 2>&1 || true
 fi
 
+rollback_wait_container() {
+    local name="$1" state=""
+    for _ in $(seq 1 90); do
+        state="$(docker container inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$name" 2>/dev/null || true)"
+        if [[ "$state" == "healthy" || "$state" == "running" ]]; then
+            return 0
+        fi
+        sleep 1
+    done
+    echo "Не удалось восстановить контейнер $name (последнее состояние: ${state:-нет контейнера})." >&2
+    return 1
+}
+
 rollback() {
-    local code=$?
+    local code="${1:-1}" rollback_failed=0
     if (( MUTATION_STARTED && ! COMMITTED )); then
         trap - ERR INT TERM HUP
         set +e
-        echo "Проверка новой структуры не прошла; возвращаю прежний запуск. Резервная копия: $BACKUP_DIR" >&2
+        echo "Проверка новой структуры не прошла; возвращаю прежнее состояние. Резервная копия: $BACKUP_DIR" >&2
+
+        for name in caddy mtproto-mask filter mtproto-filter mtproto-meko telemt telemtproto mtproto-panel; do
+            if docker container inspect "$name" >/dev/null 2>&1; then
+                docker stop --time 15 "$name" >/dev/null 2>&1 || rollback_failed=1
+            fi
+        done
+
         if [[ -f "$BACKUP_DIR/project-before.tar.gz" ]]; then
-            tar -C "$BASE_DIR" -xzf "$BACKUP_DIR/project-before.tar.gz"
+            tar -C "$BASE_DIR" -xzf "$BACKUP_DIR/project-before.tar.gz" || rollback_failed=1
+        else
+            echo "Не найдена резервная копия файлов проекта." >&2
+            rollback_failed=1
+        fi
+        if [[ "$OLD_PANEL_CONTAINER" != telemtproto ]] && docker container inspect telemtproto >/dev/null 2>&1; then
+            docker rm -f telemtproto >/dev/null 2>&1 || rollback_failed=1
+        fi
+        if [[ "$OLD_MASK_CONTAINER" != caddy ]] && docker container inspect caddy >/dev/null 2>&1; then
+            docker rm -f caddy >/dev/null 2>&1 || rollback_failed=1
+        fi
+        if (( ! OLD_FILTER_MODULE_PRESENT )) && [[ -d "$BASE_DIR/app/filter" && ! -L "$BASE_DIR/app/filter" ]]; then
+            rm -rf -- "$BASE_DIR/app/filter" || rollback_failed=1
+        fi
+        if (( ! OLD_CADDY_NESTED_CONFIG_PRESENT )) && [[ -d "$BASE_DIR/data/caddy/config" && ! -L "$BASE_DIR/data/caddy/config" ]]; then
+            rm -rf -- "$BASE_DIR/data/caddy/config" || rollback_failed=1
+        fi
+        if (( ! OLD_FILTER_MODULES_FILE_PRESENT )) && [[ -f /etc/modules-load.d/telemtproto_filter.conf ]] \
+            && [[ "$(cat -- /etc/modules-load.d/telemtproto_filter.conf)" == "$expected_modules" ]]; then
+            rm -f -- /etc/modules-load.d/telemtproto_filter.conf || rollback_failed=1
+        fi
+        if (( ! OLD_FILTER_SYSCTL_FILE_PRESENT )) && [[ -f /etc/sysctl.d/90-telemtproto_filter.conf ]] \
+            && [[ "$(cat -- /etc/sysctl.d/90-telemtproto_filter.conf)" == "$expected_sysctl" ]]; then
+            rm -f -- /etc/sysctl.d/90-telemtproto_filter.conf || rollback_failed=1
         fi
         if [[ -n "$DB_SOURCE_REL" && -f "$BACKUP_DIR/database-before.sqlite" ]]; then
-            python3 - "$BASE_DIR" "$DB_SOURCE_REL" "$BACKUP_DIR/database-before.sqlite" <<'PY'
+            python3 - "$BASE_DIR" "$DB_SOURCE_REL" "$BACKUP_DIR/database-before.sqlite" <<'PY' || rollback_failed=1
 from pathlib import Path
 import shutil, sys
 base, rel, source = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
@@ -135,34 +343,124 @@ shutil.copy2(source, target)
 target.chmod(0o600)
 PY
         fi
-        cp -p -- "$BACKUP_DIR/.env" "$BASE_DIR/.env" 2>/dev/null || true
-        chmod 0600 "$BASE_DIR/.env" 2>/dev/null || true
-        if [[ -n "$OLD_PANEL_IMAGE" ]]; then
-            docker tag "$OLD_PANEL_IMAGE" mtproto-panel:latest >/dev/null 2>&1 || true
+        cp -p -- "$BACKUP_DIR/.env" "$BASE_DIR/.env" || rollback_failed=1
+        chmod 0600 "$BASE_DIR/.env" || rollback_failed=1
+
+        if [[ -n "$OLD_PANEL_IMAGE" && -n "$OLD_PANEL_IMAGE_REF" ]]; then
+            docker tag "$OLD_PANEL_IMAGE" "$OLD_PANEL_IMAGE_REF" || rollback_failed=1
         fi
+        if (( OLD_PANEL_TAG_PRESENT )); then
+            docker tag "$OLD_PANEL_TAG_IMAGE" telemtproto:latest || rollback_failed=1
+        else
+            docker image rm telemtproto:latest >/dev/null 2>&1 || true
+        fi
+        [[ -z "$OLD_MEKO_IMAGE" ]] || docker tag "$OLD_MEKO_IMAGE" mtproto-meko:latest || rollback_failed=1
+        if [[ -n "$OLD_FILTER_IMAGE" && -n "$OLD_FILTER_IMAGE_REF" ]]; then
+            docker tag "$OLD_FILTER_IMAGE" "$OLD_FILTER_IMAGE_REF" || rollback_failed=1
+        fi
+        if [[ "$OLD_FILTER_CONTAINER" != filter ]] && docker container inspect filter >/dev/null 2>&1; then
+            docker rm -f filter >/dev/null 2>&1 || rollback_failed=1
+        fi
+        if (( OLD_FILTER_TAG_PRESENT )); then
+            docker tag "$OLD_FILTER_TAG_IMAGE" filter:latest || rollback_failed=1
+        else
+            docker image rm filter:latest >/dev/null 2>&1 || true
+        fi
+        [[ -z "$OLD_MASK_IMAGE" ]] || docker tag "$OLD_MASK_IMAGE" caddy:latest || rollback_failed=1
+
         if (( OLD_CLI_PRESENT )); then
-            ln -sfn "$OLD_CLI_TARGET" /usr/local/bin/mtproto 2>/dev/null || true
+            ln -sfn "$OLD_CLI_TARGET" /usr/local/bin/mtproto || rollback_failed=1
         elif [[ -L /usr/local/bin/mtproto ]] && [[ "$(readlink -- /usr/local/bin/mtproto)" == "$BASE_DIR/app/mtproto.sh" ]]; then
-            rm -f -- /usr/local/bin/mtproto
+            rm -f -- /usr/local/bin/mtproto || rollback_failed=1
         fi
+
         if [[ -n "$OLD_COMPOSE" && -f "$OLD_COMPOSE" ]]; then
-            docker compose --env-file "$BASE_DIR/.env" -f "$OLD_COMPOSE" up -d --no-build --force-recreate panel telemt mtproto-mask >/dev/null 2>&1 || true
+            local service
+            local -a restore_services=()
+            (( OLD_TELEMT_RUNNING )) && restore_services+=(telemt)
+            (( OLD_PANEL_RUNNING )) && restore_services+=(panel)
+            (( OLD_FILTER_RUNNING )) && [[ -n "$OLD_FILTER_SERVICE" ]] && restore_services+=("$OLD_FILTER_SERVICE")
+            (( OLD_MEKO_RUNNING )) && restore_services+=(mtproto-meko)
+            (( OLD_MASK_RUNNING )) && restore_services+=(mtproto-mask)
+            local restore_container
+            for service in "${restore_services[@]}"; do
+                if ! docker compose --env-file "$BASE_DIR/.env" -f "$OLD_COMPOSE" \
+                    up -d --no-build --no-deps --force-recreate "$service"; then
+                    echo "Не удалось запустить прежнюю службу $service." >&2
+                    rollback_failed=1
+                    continue
+                fi
+                case "$service" in
+                    panel) restore_container="$OLD_PANEL_CONTAINER" ;;
+                    telemt) restore_container=telemt ;;
+                    mtproto-mask) restore_container="$OLD_MASK_CONTAINER" ;;
+                    filter|mtproto-filter) restore_container="$OLD_FILTER_CONTAINER" ;;
+                    mtproto-meko) restore_container=mtproto-meko ;;
+                    *) restore_container="$service" ;;
+                esac
+                if ! rollback_wait_container "$restore_container"; then
+                    rollback_failed=1
+                fi
+            done
+        else
+            echo "Не найден прежний Compose-файл для восстановления служб." >&2
+            rollback_failed=1
         fi
-        echo "Старые службы запрошены к запуску; проверьте их состояние командой sudo mtproto status." >&2
+
+        if (( rollback_failed )); then
+            echo "Откат выполнен не полностью. Проверьте службы и резервную копию вручную." >&2
+        else
+            docker image rm "telemtproto:rollback-$STAMP" "telemtproto:previous-$STAMP" >/dev/null 2>&1 || true
+            docker image rm "filter:rollback-$STAMP" "filter:previous-$STAMP" >/dev/null 2>&1 || true
+            echo "Предыдущий запуск восстановлен, все службы, работавшие до обновления, прошли проверку." >&2
+        fi
+    elif (( ! COMMITTED )); then
+        # A failed preflight build must leave live services and their data alone.
+        set +e
+        if [[ -n "$OLD_PANEL_IMAGE" && -n "$OLD_PANEL_IMAGE_REF" ]]; then
+            docker tag "$OLD_PANEL_IMAGE" "$OLD_PANEL_IMAGE_REF" >/dev/null 2>&1
+        fi
+        if (( OLD_PANEL_TAG_PRESENT )); then
+            docker tag "$OLD_PANEL_TAG_IMAGE" telemtproto:latest >/dev/null 2>&1
+        else
+            docker image rm telemtproto:latest >/dev/null 2>&1 || true
+        fi
+        [[ -z "$OLD_MEKO_IMAGE" ]] || docker tag "$OLD_MEKO_IMAGE" mtproto-meko:latest >/dev/null 2>&1
+        if [[ -n "$OLD_FILTER_IMAGE" && -n "$OLD_FILTER_IMAGE_REF" ]]; then
+            docker tag "$OLD_FILTER_IMAGE" "$OLD_FILTER_IMAGE_REF" >/dev/null 2>&1
+        fi
+        if (( OLD_FILTER_TAG_PRESENT )); then
+            docker tag "$OLD_FILTER_TAG_IMAGE" filter:latest >/dev/null 2>&1
+        else
+            docker image rm filter:latest >/dev/null 2>&1 || true
+        fi
+        [[ -z "$OLD_MASK_IMAGE" ]] || docker tag "$OLD_MASK_IMAGE" caddy:latest >/dev/null 2>&1
+        docker image rm "telemtproto:candidate-$STAMP" "telemtproto:rollback-$STAMP" "telemtproto:previous-$STAMP" \
+            "filter:rollback-$STAMP" "filter:previous-$STAMP" >/dev/null 2>&1 || true
     fi
     exit "$code"
 }
-trap 'rollback' ERR
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+
+handle_signal() {
+    local code="${1:-130}"
+    if (( ! COMMITTED )); then
+        rollback "$code"
+    fi
+    exit "$code"
+}
+
+trap 'rollback "$?"' ERR
+trap 'handle_signal 130' INT
+trap 'handle_signal 143' TERM
+trap 'handle_signal 129' HUP
+
+echo "Собираю образы панели и фильтра MTProto до переключения служб..."
+docker build --pull --tag "telemtproto:candidate-$STAMP" "$PACKAGE_ROOT"
+docker compose --env-file "$BASE_DIR/.env" -f "$PACKAGE_ROOT/compose.yaml" build --pull filter
+
 MUTATION_STARTED=1
-
-echo "Собираю новый образ панели до переключения служб..."
-docker build --pull --tag mtproto-panel:structure-candidate "$PACKAGE_ROOT"
-
 if (( OLD_PANEL_RUNNING )); then
-    docker stop --time 20 mtproto-panel >/dev/null
+    docker stop --time 20 "$OLD_PANEL_CONTAINER" >/dev/null
 fi
 
 echo "Сохраняю SQLite и переношу рабочую копию в telemt/..."
@@ -248,10 +546,29 @@ dst = target / "telemt" / "config.toml"
 if src.is_file() and not dst.exists():
     shutil.copy2(src, dst)
 PY
-install -d -m 0700 "$BASE_DIR/data/caddy" "$BASE_DIR/data/caddy-config"
-cp -a -- "$BACKUP_DIR/caddy-data/." "$BASE_DIR/data/caddy/"
-cp -a -- "$BACKUP_DIR/caddy-config/." "$BASE_DIR/data/caddy-config/" 2>/dev/null || true
-chmod 0700 "$BASE_DIR/data" "$BASE_DIR/backups" "$BASE_DIR/data/caddy" "$BASE_DIR/data/caddy-config" "$BASE_DIR/telemt"
+install -d -m 0700 "$BASE_DIR/data/caddy" "$BASE_DIR/data/caddy/config"
+if [[ -d "$BACKUP_DIR/caddy-data/caddy" ]]; then
+    cp -a -- "$BACKUP_DIR/caddy-data/caddy/." "$BASE_DIR/data/caddy/"
+else
+    cp -a -- "$BACKUP_DIR/caddy-data/." "$BASE_DIR/data/caddy/"
+fi
+if [[ -d "$BASE_DIR/data/caddy/caddy" ]]; then
+    cp -a -- "$BASE_DIR/data/caddy/caddy/." "$BASE_DIR/data/caddy/"
+fi
+if [[ -d "$BASE_DIR/data/caddy/config/caddy" ]]; then
+    cp -a -- "$BASE_DIR/data/caddy/config/caddy/." "$BASE_DIR/data/caddy/config/"
+fi
+if [[ -d "$BASE_DIR/data/caddy-config/caddy" ]]; then
+    cp -a -- "$BASE_DIR/data/caddy-config/caddy/." "$BASE_DIR/data/caddy/config/"
+elif [[ -d "$BASE_DIR/data/caddy-config" ]]; then
+    cp -a -- "$BASE_DIR/data/caddy-config/." "$BASE_DIR/data/caddy/config/"
+fi
+if [[ -d "$BACKUP_DIR/caddy-config/caddy" ]]; then
+    cp -a -- "$BACKUP_DIR/caddy-config/caddy/." "$BASE_DIR/data/caddy/config/"
+else
+    cp -a -- "$BACKUP_DIR/caddy-config/." "$BASE_DIR/data/caddy/config/"
+fi
+chmod 0700 "$BASE_DIR/data" "$BASE_DIR/backups" "$BASE_DIR/data/caddy" "$BASE_DIR/data/caddy/config" "$BASE_DIR/telemt"
 
 python3 - "$BASE_DIR/.env" "$NEW_COMMIT" <<'PY'
 from pathlib import Path
@@ -308,7 +625,7 @@ docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" config --
 docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" run --rm --no-deps mtproto-mask \
     caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" pull mtproto-mask
-docker image tag mtproto-panel:structure-candidate mtproto-panel:latest
+docker image tag "telemtproto:candidate-$STAMP" telemtproto:latest
 
 echo "Запускаю панель и Telemt; Caddy включу после проверки Telemt."
 docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --no-build --no-deps panel
@@ -328,14 +645,14 @@ PY
 panel_ready=0
 for _ in $(seq 1 45); do
     if curl --silent --fail --max-time 2 "http://127.0.0.1:$PANEL_PORT/healthz" >/dev/null 2>&1 \
-        && [[ "$(docker inspect --format '{{.State.Health.Status}}' mtproto-panel 2>/dev/null || true)" == healthy ]]; then
+        && [[ "$(docker container inspect --format '{{.State.Health.Status}}' telemtproto 2>/dev/null || true)" == healthy ]]; then
         panel_ready=1
         break
     fi
     sleep 1
 done
 if (( ! panel_ready )); then
-    docker logs --tail 100 mtproto-panel >&2 || true
+    docker logs --tail 100 telemtproto >&2 || true
     echo "Панель не прошла проверку здоровья." >&2
     false
 fi
@@ -343,7 +660,7 @@ fi
 docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --force-recreate telemt
 telemt_ready=0
 for _ in $(seq 1 100); do
-    if [[ "$(docker inspect --format '{{.State.Health.Status}}' telemt 2>/dev/null || true)" == healthy ]]; then
+    if [[ "$(docker container inspect --format '{{.State.Health.Status}}' telemt 2>/dev/null || true)" == healthy ]]; then
         telemt_ready=1
         break
     fi
@@ -355,17 +672,52 @@ if (( ! telemt_ready )); then
     false
 fi
 
+# Освобождаем NFQUEUE перед запуском нового контейнера.
+for name in mtproto-filter filter mtproto-meko; do
+    if docker container inspect "$name" >/dev/null 2>&1; then
+        docker stop --time 15 "$name" >/dev/null
+    fi
+done
+if command -v nft >/dev/null 2>&1; then
+    nft delete table ip telemtproto_meiko 2>/dev/null || true
+fi
+for _ in $(seq 1 15); do
+    if ! awk '$1 == 201 { found=1 } END { exit found ? 0 : 1 }' /proc/net/netfilter/nfnetlink_queue 2>/dev/null; then
+        break
+    fi
+    sleep 1
+done
+if awk '$1 == 201 { found=1 } END { exit found ? 0 : 1 }' /proc/net/netfilter/nfnetlink_queue 2>/dev/null; then
+    echo "NFQUEUE 201 осталась занята после остановки старого фильтра; переключение отменено." >&2
+    false
+fi
+
+bash "$BASE_DIR/app/filter/prepare.sh"
+docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --force-recreate filter
+filter_ready=0
+for _ in $(seq 1 60); do
+    if [[ "$(docker container inspect --format '{{.State.Health.Status}}' filter 2>/dev/null || true)" == healthy ]]; then
+        filter_ready=1
+        break
+    fi
+    sleep 1
+done
+if (( ! filter_ready )); then
+    docker logs --tail 100 filter >&2 || true
+    echo "Фильтр MTProto не прошёл проверку здоровья; Caddy не будет переключён." >&2
+    false
+fi
 docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --force-recreate mtproto-mask
 mask_ready=0
 for _ in $(seq 1 45); do
-    if [[ "$(docker inspect --format '{{.State.Health.Status}}' mtproto-mask 2>/dev/null || true)" == healthy ]]; then
+    if [[ "$(docker container inspect --format '{{.State.Health.Status}}' caddy 2>/dev/null || true)" == healthy ]]; then
         mask_ready=1
         break
     fi
     sleep 1
 done
 if (( ! mask_ready )); then
-    docker logs --tail 100 mtproto-mask >&2 || true
+    docker logs --tail 100 caddy >&2 || true
     echo "Caddy не прошёл проверку здоровья." >&2
     false
 fi
@@ -404,7 +756,7 @@ for _ in $(seq 1 120); do
 done
 if (( ! https_ready )); then
     echo "HTTPS через Telemt и Caddy не прошёл локальную проверку." >&2
-    docker logs --tail 100 mtproto-mask >&2 || true
+    docker logs --tail 100 caddy >&2 || true
     false
 fi
 
@@ -460,10 +812,102 @@ for path in "$BASE_DIR"/* "$BASE_DIR"/.[!.]* "$BASE_DIR"/..?*; do
 done
 find "$BASE_DIR/data" "$BASE_DIR/telemt" "$BASE_DIR/backups" -maxdepth 1 -type f -name '.gitkeep' -exec chmod 0644 {} \;
 chmod 0600 "$BASE_DIR/.env"
-chmod 0700 "$BASE_DIR/backups" "$BASE_DIR/data" "$BASE_DIR/data/caddy" "$BASE_DIR/data/caddy-config" "$BASE_DIR/telemt"
+if [[ -d "$BASE_DIR/data/caddy/caddy" ]]; then
+    mv -- "$BASE_DIR/data/caddy/caddy" "$BACKUP_DIR/legacy-root/data-caddy-inner"
+fi
+if [[ -d "$BASE_DIR/data/caddy/config/caddy" ]]; then
+    mv -- "$BASE_DIR/data/caddy/config/caddy" "$BACKUP_DIR/legacy-root/data-caddy-config-inner"
+fi
+if [[ -d "$BASE_DIR/data/caddy-config" ]]; then
+    mv -- "$BASE_DIR/data/caddy-config" "$BACKUP_DIR/legacy-root/data-caddy-config"
+fi
+chmod 0700 "$BASE_DIR/backups" "$BASE_DIR/data" "$BASE_DIR/data/caddy" "$BASE_DIR/data/caddy/config" "$BASE_DIR/telemt"
 
 COMMITTED=1
 trap - ERR INT TERM HUP
+if docker container inspect mtproto-meko >/dev/null 2>&1; then
+    docker rm -f mtproto-meko >/dev/null 2>&1 || true
+fi
+if docker container inspect mtproto-filter >/dev/null 2>&1; then
+    docker rm -f mtproto-filter >/dev/null 2>&1 || true
+fi
+docker image rm "mtproto-meko:rollback-$STAMP" mtproto-meko:latest >/dev/null 2>&1 || true
+docker image rm "filter:rollback-$STAMP" >/dev/null 2>&1 || true
+docker image rm "filter:previous-$STAMP" \
+    "telemtproto:candidate-$STAMP" "telemtproto:rollback-$STAMP" "telemtproto:previous-$STAMP" >/dev/null 2>&1 || true
+if [[ -n "$OLD_FILTER_IMAGE" ]]; then
+    if [[ -n "$OLD_FILTER_IMAGE_REF" && "$OLD_FILTER_IMAGE_REF" != filter:latest ]]; then
+        docker image rm "$OLD_FILTER_IMAGE_REF" >/dev/null 2>&1 || true
+    fi
+fi
+# Compose normally removes replaced containers itself. Clean up the old explicit
+# names only if they still exist and still carry this installation's labels.
+remove_owned_legacy_container() {
+    local name="$1" service="$2" project="" actual_service="" working_dir=""
+    docker container inspect "$name" >/dev/null 2>&1 || return 0
+    project="$(docker container inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' "$name" 2>/dev/null || true)"
+    actual_service="$(docker container inspect --format '{{ index .Config.Labels "com.docker.compose.service" }}' "$name" 2>/dev/null || true)"
+    working_dir="$(docker container inspect --format '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}' "$name" 2>/dev/null || true)"
+    if [[ "$project" == mtproto && "$actual_service" == "$service" && "$working_dir" == "$BASE_DIR" ]]; then
+        docker rm -f "$name" >/dev/null 2>&1 || true
+    else
+        echo "Старое имя контейнера $name оставлено: Docker больше не подтверждает его принадлежность этому проекту." >&2
+    fi
+}
+
+if [[ "$OLD_PANEL_CONTAINER" == mtproto-panel ]]; then
+    remove_owned_legacy_container mtproto-panel panel
+fi
+if [[ "$OLD_MASK_CONTAINER" == mtproto-mask ]]; then
+    remove_owned_legacy_container mtproto-mask mtproto-mask
+fi
+if [[ -n "$OLD_PANEL_LEGACY_TAG_IMAGE" && "$OLD_PANEL_LEGACY_TAG_IMAGE" == "$OLD_PANEL_IMAGE" \
+    && "$OLD_PANEL_IMAGE_REF" == mtproto-panel:latest ]]; then
+    docker image rm mtproto-panel:latest >/dev/null 2>&1 || true
+fi
+docker image rm "caddy:rollback-$STAMP" >/dev/null 2>&1 || true
+while IFS= read -r legacy_image; do
+    [[ -n "$legacy_image" ]] || continue
+    docker image rm "$legacy_image" >/dev/null 2>&1 || true
+done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' | awk 'index($0, "mtproto-meko:") == 1 || index($0, "mtproto-filter:") == 1')
+if [[ -d "$BASE_DIR/app/mtproto-filter" && ! -L "$BASE_DIR/app/mtproto-filter" ]]; then
+    mv -- "$BASE_DIR/app/mtproto-filter" "$BACKUP_DIR/legacy-root/app-mtproto-filter"
+fi
+if [[ -d "$BASE_DIR/app/meko" && ! -L "$BASE_DIR/app/meko" ]]; then
+    rm -rf -- "$BASE_DIR/app/meko"
+fi
+legacy_host_backup="$BACKUP_DIR/host-config/legacy-filter"
+install -d -m 0700 "$legacy_host_backup"
+for config_dir in /etc/modules-load.d /etc/sysctl.d; do
+    [[ -d "$config_dir" ]] || continue
+    while IFS= read -r -d '' legacy_file; do
+        [[ -f "$legacy_file" && ! -L "$legacy_file" ]] || continue
+        case "$config_dir" in
+            */modules-load.d)
+                expected=$'nf_conntrack\nnf_conntrack_netlink\nnfnetlink_queue'
+                ;;
+            */sysctl.d)
+                expected='net.netfilter.nf_conntrack_acct=1'
+                ;;
+        esac
+        if [[ "$(cat -- "$legacy_file")" == "$expected" ]]; then
+            cp -p -- "$legacy_file" "$legacy_host_backup/$(basename "$config_dir")-$(basename "$legacy_file")"
+            rm -f -- "$legacy_file"
+        fi
+    done < <(find "$config_dir" -maxdepth 1 -type f \( -iname '*telemtproto*meko*' -o -iname '*telemtproto*meiko*' \) -print0)
+done
+for legacy_file in /etc/modules-load.d/telemtproto-filter.conf /etc/sysctl.d/90-telemtproto-filter.conf; do
+    [[ -f "$legacy_file" && ! -L "$legacy_file" ]] || continue
+    case "$legacy_file" in
+        */modules-load.d/*) expected=$'nf_conntrack\nnf_conntrack_netlink\nnfnetlink_queue' ;;
+        */sysctl.d/*) expected='net.netfilter.nf_conntrack_acct=1' ;;
+    esac
+    if [[ "$(cat -- "$legacy_file")" == "$expected" ]]; then
+        cp -p -- "$legacy_file" "$legacy_host_backup/$(basename "$legacy_file")"
+        rm -f -- "$legacy_file"
+    fi
+done
+ rmdir "$legacy_host_backup" 2>/dev/null || true
 if [[ -n "$OLD_CADDY_DATA_VOLUME" ]]; then
     docker volume rm "$OLD_CADDY_DATA_VOLUME" >/dev/null 2>&1 || true
 fi

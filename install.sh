@@ -51,4 +51,13 @@ curl -fsSL --retry 2 \
     -o "$FETCHER"
 SOURCE_DIR="$TMP_DIR/source"
 python3 "$FETCHER" --sha "$COMMIT" --output "$SOURCE_DIR"
-TELEMPROTO_COMMIT="$COMMIT" bash "$SOURCE_DIR/app/setup.sh"
+if [[ -e /opt/mtproto || -L /opt/mtproto ]]; then
+    if [[ ! -d /opt/mtproto || -L /opt/mtproto || ! -f /opt/mtproto/.env || -L /opt/mtproto/.env ]]; then
+        echo "Найдена существующая папка /opt/mtproto без безопасного .env. Проверьте установку вручную; файлы не изменены." >&2
+        exit 1
+    fi
+    echo "Найдена существующая установка. Выполняю обновление с резервной копией и проверками."
+    bash "$SOURCE_DIR/app/update.sh" "$SOURCE_DIR" "$COMMIT"
+else
+    TELEMPROTO_COMMIT="$COMMIT" bash "$SOURCE_DIR/app/setup.sh"
+fi
