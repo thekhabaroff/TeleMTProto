@@ -1,4 +1,3 @@
-/.env
 /telemt/mtproto.db
 /telemt/mtproto.db-*
 /data/**
