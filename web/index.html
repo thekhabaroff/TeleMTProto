@@ -1029,6 +1029,147 @@ border-bottom:1px solid color-mix(in srgb,var(--cyan) 14%,#17242d)!important;
 .client-cell.provider-value{display:flex!important;align-items:center!important;justify-content:center!important;text-align:center!important;white-space:nowrap!important;overflow:hidden!important}
 .client-cell.provider-value>span{display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .telemt-data-status{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:0 0 10px;padding:8px 11px;border:1px solid var(--line);border-radius:6px;background:var(--panel-soft);color:var(--muted);font-size:11px;line-height:1.45}.telemt-data-status strong{color:var(--strong)}.telemt-data-status.fresh{border-color:color-mix(in srgb,var(--green) 38%,var(--line))}.telemt-data-status.partial,.telemt-data-status.stale{border-color:color-mix(in srgb,var(--yellow) 48%,var(--line))}.telemt-data-status.unavailable{border-color:color-mix(in srgb,var(--red) 48%,var(--line))}.telemt-data-sources{display:flex;flex-wrap:wrap;gap:3px 16px;width:100%}.telemt-data-source{min-width:240px}
+
+/* Visual direction: a calm graphite network operations panel. */
+:root{
+ --bg:#101214;--sidebar:#111417;--sidebar-soft:#171a1d;--panel:#191c20;--panel-soft:#15181b;
+ --row:#1b1f23;--row-hover:#22272c;--line:#343a40;--line-soft:#282e34;
+ --text:#d5d9dd;--strong:#f0f2f4;--muted:#a3a9af;--faint:#747b82;
+ --green:#51b889;--teal:#458f7b;--red:#e56a70;--yellow:#d8b25a;
+ --theme-page-top:#101214;--theme-page-bottom:#0d0f11;--theme-sidebar-top:#111417;--theme-sidebar-bottom:#0f1113;
+ --theme-active:color-mix(in srgb,var(--cyan) 8%,var(--panel));
+ --theme-active-soft:color-mix(in srgb,var(--cyan) 5%,var(--row));
+ --theme-hover-surface:color-mix(in srgb,var(--cyan) 6%,var(--row));
+ --theme-button:color-mix(in srgb,var(--cyan) 8%,var(--panel));
+ --theme-button-hover:color-mix(in srgb,var(--cyan) 12%,var(--panel));
+ --theme-glow:transparent
+}
+body,.shell{background:var(--bg)!important;color:var(--text)}
+.shell:not(.sidebar-collapsed){grid-template-columns:240px minmax(0,1fr)!important}
+.sidebar{background:var(--sidebar)!important;border-right:1px solid var(--line-soft)!important;padding:16px!important}
+.main{padding:16px 24px 40px!important}
+.topbar{min-height:48px!important;gap:12px!important;margin-bottom:16px!important}
+.page-title h1{margin:0!important;color:var(--strong)!important;font-size:22px!important;font-weight:600!important;line-height:28px!important}
+.page-title p{margin:4px 0 0!important;color:var(--muted)!important;font-size:13px!important;line-height:20px!important}
+.brand-name{font-weight:600!important;text-transform:none!important;color:var(--strong)!important}
+.nav-section{padding:16px 0!important;border-top:1px solid var(--line-soft)!important}
+.nav-title{margin:0 0 8px!important;padding:0!important;color:var(--muted)!important;font-size:12px!important;font-weight:500!important;letter-spacing:0!important;text-transform:none!important}
+.nav-title:before{display:none!important}
+.nav-item{height:36px!important;min-height:36px!important;border-radius:8px!important;gap:8px!important;padding:0 10px!important;color:var(--text)!important;font-size:13px!important;font-weight:500!important}
+.nav-item:hover,.nav-item.active{background:var(--theme-active-soft)!important;color:var(--strong)!important}
+.nav-item.active .nav-icon{color:var(--cyan)!important}
+.nav-icon{width:20px!important;color:var(--muted)!important;font-size:16px!important}
+.content-panel,.stats-lane,.stats-advertising,.client-chart-card{border:1px solid var(--line-soft)!important;border-radius:12px!important;background:var(--panel)!important;box-shadow:none!important}
+.content-panel{padding:16px!important}
+.panel-header{height:40px!important;margin-bottom:12px!important}
+.panel-header h2{color:var(--strong)!important;font-size:15px!important;font-weight:600!important}
+.panel-icon{width:32px!important;height:32px!important;border:1px solid var(--line)!important;border-radius:8px!important;background:var(--row)!important;color:var(--muted)!important;font-weight:500!important}
+.counter,.pill,.status-pill,.release-badge{border-radius:6px!important;background:transparent!important;box-shadow:none!important}
+.counter{padding:4px 8px!important;font-size:12px!important}
+.status-pill.good,.status-pill.bad,.status-pill.warn{border-color:var(--line)!important;background:transparent!important}
+.input{height:40px!important;border-color:var(--line)!important;border-radius:8px!important;background:var(--panel-soft)!important;color:var(--text)!important;padding:0 12px!important}
+.input:focus,.rich-editor-wrap:focus-within{border-color:var(--cyan)!important;box-shadow:none!important;outline:2px solid color-mix(in srgb,var(--cyan) 46%,transparent)!important;outline-offset:1px!important}
+.btn{height:36px!important;border-color:var(--line)!important;border-radius:8px!important;background:var(--row)!important;color:var(--text)!important;font-size:13px!important;font-weight:500!important}
+.btn:hover{border-color:var(--line)!important;background:var(--row-hover)!important;box-shadow:none!important}
+.btn.primary{border-color:color-mix(in srgb,var(--cyan) 32%,var(--line))!important;background:color-mix(in srgb,var(--cyan) 10%,var(--panel))!important;color:var(--strong)!important}
+.btn.danger{border-color:color-mix(in srgb,var(--red) 28%,var(--line))!important;background:color-mix(in srgb,var(--red) 6%,var(--panel))!important;color:var(--text)!important}
+.icon-btn{width:36px!important;height:36px!important;border-color:var(--line)!important;border-radius:8px!important;background:var(--panel)!important;color:var(--muted)!important}
+.icon-btn:hover{border-color:var(--line)!important;background:var(--row-hover)!important;color:var(--strong)!important;box-shadow:none!important}
+
+/* Dashboard hierarchy: live summary, then traffic and client groups. */
+.stats-console{gap:0!important;padding:16px!important;border:1px solid var(--line-soft)!important;border-radius:12px!important;background:var(--panel)!important;box-shadow:none!important}
+.stats-console:before,.stats-console.stopped:before{display:none!important}
+.stats-command-grid{grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:0!important}
+.stats-console .stats-command-grid>div{min-width:0;padding:4px 16px!important;border:0!important;border-right:1px solid var(--line-soft)!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;transform:none!important;transition:none!important}
+.stats-console .stats-command-grid>div:last-child{border-right:0!important}
+.stats-console .stats-command-grid>div:hover{border-color:transparent!important;border-right-color:var(--line-soft)!important;background:transparent!important;box-shadow:none!important;transform:none!important}
+.stats-command-grid span{color:var(--muted)!important;font-size:12px!important;font-weight:400!important;line-height:16px!important}
+.stats-command-grid strong{margin-top:4px!important;color:var(--strong)!important;font-size:24px!important;font-weight:600!important;line-height:28px!important}
+.stats-mosaic{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:16px!important;margin-top:16px!important}
+.stats-lane{padding:16px!important;background:var(--panel)!important;transition:none!important}
+.stats-lane:hover{border-color:var(--line-soft)!important}
+.stats-lane-head{height:auto!important;min-height:32px!important;margin:0 0 12px!important}
+.stats-lane-head:before{display:none!important}
+.stats-lane-head h2{color:var(--text)!important;font-size:14px!important;font-weight:600!important;letter-spacing:0!important;text-transform:none!important}
+.stats-lane-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px!important}
+.traffic-lane,.users-lane{grid-column:1/-1}
+.traffic-lane .stats-lane-grid,.users-lane .stats-lane-grid{grid-template-columns:repeat(4,minmax(0,1fr))!important}
+.stats-lane .metric-card{background:var(--row)!important;border-color:var(--line-soft)!important}
+.metric-card{height:68px!important;min-width:0!important;gap:8px!important;padding:12px 16px!important;border:1px solid var(--line-soft)!important;border-radius:8px!important;background:var(--row)!important;box-shadow:none!important;transform:none!important}
+.metric-card:hover{border-color:var(--line)!important;background:var(--row-hover)!important;box-shadow:none!important;transform:none!important}
+.metric-icon{display:none!important}
+.metric-card-content{width:100%;min-width:0}
+.metric-label{color:var(--muted)!important;font-size:12px!important;font-weight:400!important;line-height:16px!important}
+.metric-value{margin-top:4px!important;color:var(--strong)!important;font-size:20px!important;font-weight:600!important;line-height:24px!important}
+.metric-value.good{color:var(--green)!important}.metric-value.bad{color:var(--red)!important}.metric-value.warn{color:var(--yellow)!important}
+.stats-advertising{margin-top:16px!important;padding:16px!important;background:var(--panel)!important}
+.stats-advertising-row,.stats-advertising-cell,.stats-advertising-scope{border-color:var(--line-soft)!important;background:transparent!important}
+.stats-advertising-cell span,.stats-advertising-scope span{color:var(--muted)!important;font-size:12px!important;font-weight:400!important}
+.stats-advertising-cell strong,.stats-advertising-scope strong{color:var(--text)!important;font-weight:500!important}
+.telemt-data-status{display:grid!important;grid-template-columns:8px auto minmax(0,1fr)!important;align-items:center!important;gap:4px 12px!important;margin:0 0 16px!important;padding:12px 16px!important;border:1px solid var(--line-soft)!important;border-radius:8px!important;background:var(--panel)!important;color:var(--muted)!important;font-size:12px!important;line-height:18px!important}
+.telemt-data-status:before{content:"";grid-column:1;grid-row:1/3;align-self:center;width:8px;height:8px;border-radius:50%;background:var(--faint)}
+.telemt-data-status.fresh:before{background:var(--green)}.telemt-data-status.partial:before,.telemt-data-status.stale:before{background:var(--yellow)}.telemt-data-status.unavailable:before{background:var(--red)}
+.telemt-data-status.fresh,.telemt-data-status.partial,.telemt-data-status.stale,.telemt-data-status.unavailable{border-color:var(--line-soft)!important}
+.telemt-data-status>strong{grid-column:2;grid-row:1;color:var(--text)!important;font-weight:600!important}
+.telemt-data-status>span{grid-column:3;grid-row:1}
+.telemt-data-sources{grid-column:2/4!important;grid-row:2!important;gap:4px 16px!important;width:100%!important}
+.telemt-data-source{min-width:0!important;font-size:12px!important}.telemt-data-source b{color:var(--muted)!important;font-weight:500!important}
+
+/* Tables keep their information density while gaining readable type and quiet states. */
+.stats-tabs{gap:4px!important}
+.stats-tab{height:44px!important;padding:0 16px!important;border:1px solid var(--line-soft)!important;border-radius:8px 8px 0 0!important;background:var(--panel)!important;color:var(--muted)!important;font-size:13px!important;font-weight:500!important;letter-spacing:0!important;text-transform:none!important;box-shadow:none!important;transform:none!important}
+.stats-tab:hover,.stats-tab.active{border-color:var(--line)!important;background:var(--panel-soft)!important;color:var(--strong)!important;box-shadow:none!important;transform:none!important}
+.stats-tab.primary .stats-tab-name,.stats-tab.primary.active .stats-tab-name{color:var(--strong)!important}
+.stats-tab.disabled,.stats-tab.disabled:hover,.stats-tab.disabled.active{background:color-mix(in srgb,var(--red) 5%,var(--panel))!important;border-color:var(--line)!important;color:var(--muted)!important}
+.access-tab,.access-tab:hover,.access-tab.active,.access-tab.favorites.active,.access-tab.blocked.active,.access-tab.allowed.active{border-color:var(--line-soft)!important;background:var(--panel)!important;color:var(--muted)!important;box-shadow:none!important;transform:none!important}
+.access-tab.active,.access-tab.favorites.active,.access-tab.blocked.active,.access-tab.allowed.active{border-color:var(--line)!important;background:var(--panel-soft)!important;color:var(--strong)!important}
+.access-tab-count,.access-tab.favorites.active .access-tab-count,.access-tab.blocked.active .access-tab-count,.access-tab.allowed.active .access-tab-count{border-color:var(--line)!important;color:var(--muted)!important}
+.access-tab-panel,.access-tab-panel.favorites,.access-tab-panel.blocked,.access-tab-panel.allowed{border-color:var(--line-soft)!important;border-radius:0 8px 8px 8px!important;background:var(--panel-soft)!important}
+.stats-proxy-summary{min-height:60px!important;border-radius:8px!important;background:var(--row)!important;color:var(--text)!important;font-weight:500!important;box-shadow:none!important}
+.stats-proxy-summary:hover,.stats-proxy-summary:focus{box-shadow:inset 0 0 0 1px var(--line)!important}
+.stats-proxy-name,.stats-proxy-num{color:var(--text)!important;font-weight:600!important}
+.client-sortbar{min-height:44px!important;padding:4px 12px!important;border-bottom:1px solid var(--line-soft)!important;background:var(--panel)!important}
+.client-head-title{color:var(--muted)!important;font-size:12px!important;font-weight:500!important;line-height:16px!important;letter-spacing:0!important;text-transform:none!important}
+.client-group-title{min-height:36px!important;padding:0 12px!important;gap:8px!important;border-color:var(--line-soft)!important;background:var(--panel-soft)!important;color:var(--text)!important;font-size:13px!important;font-weight:600!important;letter-spacing:0!important;text-transform:none!important}
+.client-row{min-height:48px!important;padding:8px 12px!important;border-color:var(--line-soft)!important;background:var(--panel)!important;color:var(--text)!important;box-shadow:none!important;transition:background-color .16s ease!important}
+.client-row:hover,.client-row:focus{background:var(--row-hover)!important;box-shadow:none!important}
+.client-row.online{background:color-mix(in srgb,var(--green) 4%,var(--panel))!important;box-shadow:inset 3px 0 0 var(--green)!important}
+.client-row.online:hover,.client-row.online:focus{background:color-mix(in srgb,var(--green) 7%,var(--row-hover))!important}
+.client-row.blocked{background:color-mix(in srgb,var(--red) 5%,var(--panel))!important;box-shadow:inset 3px 0 0 var(--red)!important}
+.client-cell,.client-ip-cell,.client-status-text,.stats-proxy-num{font-size:13px!important;line-height:20px!important}
+.client-ip-cell strong,.client-info-item strong{color:var(--text)!important;font-weight:600!important}
+.client-info{border-color:var(--line-soft)!important;background:var(--panel-soft)!important;color:var(--text)!important;box-shadow:none!important}
+.client-info-value,.client-info-item{color:var(--muted)!important}
+.client-chart-card{background:var(--panel)!important}
+.client-chart-head{height:auto!important;min-height:24px!important;color:var(--text)!important;font-size:13px!important;font-weight:500!important}
+.client-chart-legend{gap:16px!important;color:var(--muted)!important;font-size:12px!important;font-weight:400!important}
+.client-chart-bar{border-radius:3px 3px 1px 1px!important;background:var(--cyan)!important;box-shadow:none!important;transition:opacity .16s ease,background-color .16s ease!important}
+.client-chart-bar:hover{background:var(--theme-hover)!important;box-shadow:none!important;transform:none!important;opacity:.84}
+.client-bar-stack{filter:none!important}.client-bar-stack .base{background:var(--cyan)!important}.client-bar-stack .accent{background:color-mix(in srgb,var(--cyan) 30%,var(--muted))!important}
+
+/* One quiet icon treatment; color marks meaning only when a state is active. */
+.icon-action{width:32px!important;height:32px!important;flex:0 0 32px!important;border:1px solid transparent!important;border-radius:8px!important;background:transparent!important;color:var(--muted)!important;box-shadow:none!important;transform:none!important}
+.icon-action .svg-icon{width:16px!important;height:16px!important;stroke-width:1.6!important}
+.icon-action:hover{border-color:var(--line)!important;background:var(--row-hover)!important;color:var(--strong)!important;box-shadow:none!important;transform:none!important}
+.icon-action.star.filled{color:var(--yellow)!important}.icon-action.allow.active,.icon-action.unblock.active{color:var(--green)!important}.icon-action.block:hover,.icon-action.trash:hover{color:var(--red)!important}.icon-action.play:hover{color:var(--green)!important}
+.nav-title,.client-head-title,.client-group-title,.release-list h4,.stats-hero-kicker,.dashboard-section-title,.panel-footer-brand{letter-spacing:0!important;text-transform:none!important}
+.nav-title,.release-list h4,.stats-hero-kicker{font-size:12px!important;font-weight:500!important}
+.dashboard-section-title{font-size:13px!important;font-weight:600!important}
+.panel-footer-brand{font-weight:600!important}
+.auth{background:var(--bg)!important}
+.node-row,.proxy-row.enabled,.proxy-row.enabled:hover,.proxy-row.selected,.proxy-row.selected:hover{border-color:var(--line-soft)!important;border-radius:8px!important;background:var(--row)!important;box-shadow:none!important}
+.node-row.primary,.proxy-row.primary{box-shadow:inset 3px 0 0 var(--cyan)!important}
+.node-row:hover,.proxy-row.enabled:hover,.proxy-row.selected:hover{background:var(--row-hover)!important}
+.status-pill.good,.status-pill.bad,.status-pill.warn{color:var(--text)!important}
+.version-update-btn.updating{animation:none!important;box-shadow:none!important}
+.client-chart-card,.stats-lane,.stats-advertising,.metric-card,.node-row,.proxy-row,.stats-proxy-summary{transition:border-color .16s ease,background-color .16s ease,color .16s ease!important}
+:where(button,a,input,select,textarea,[tabindex]):focus-visible{outline:2px solid color-mix(in srgb,var(--cyan) 68%,white)!important;outline-offset:2px!important}
+
+@media(max-width:1100px){.main{padding:16px!important}.stats-mosaic{grid-template-columns:1fr!important}.traffic-lane,.users-lane{grid-column:auto}.traffic-lane .stats-lane-grid,.users-lane .stats-lane-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
+@media(max-width:860px){.shell:not(.sidebar-collapsed),.shell.sidebar-collapsed{grid-template-columns:1fr!important}.sidebar{height:auto!important}.stats-command-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
+@media(max-width:760px){.main{padding:12px!important}.content-panel,.stats-lane,.stats-advertising{padding:12px!important}.stats-command-grid{grid-template-columns:1fr!important}.stats-command-grid>div{padding:8px 12px!important;border-right:0!important;border-bottom:1px solid var(--line-soft)!important}.stats-command-grid>div:last-child{border-bottom:0!important}.stats-console .stats-command-grid>div{padding:8px 12px!important;border-right:0!important;border-bottom:1px solid var(--line-soft)!important}.stats-console .stats-command-grid>div:last-child{border-bottom:0!important}.stats-lane-grid,.traffic-lane .stats-lane-grid,.users-lane .stats-lane-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}.metric-card{height:68px!important;padding:12px!important}.telemt-data-status{grid-template-columns:8px minmax(0,1fr)!important;gap:4px 10px!important;padding:12px!important}.telemt-data-status:before{grid-column:1;grid-row:1/4}.telemt-data-status>strong{grid-column:2;grid-row:1}.telemt-data-status>span{grid-column:2;grid-row:2}.telemt-data-sources{grid-column:2/3!important;grid-row:3!important}}
+@media(max-width:420px){.stats-lane-grid,.traffic-lane .stats-lane-grid,.users-lane .stats-lane-grid{grid-template-columns:1fr!important}.topbar{align-items:flex-start!important;flex-wrap:wrap!important}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
 </style>
 </head>
 <body>
@@ -1143,7 +1284,7 @@ async function api(path,opts={}){const res=await fetch(path,{headers:{'Content-T
 function esc(v){return String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]))}
 function post(path,data){if(path==='/api/settings/proxy'&&data){const form=document.getElementById('proxyForm');if(form?.elements.panelDomain)data.panelDomain=form.elements.panelDomain.value;if(form?.elements.connectDomain)data.connectDomain=form.elements.connectDomain.value;if(form?.elements.connectPublicUrl)data.connectPublicUrl=form.elements.connectPublicUrl.value}return api(path,{method:'POST',body:JSON.stringify(data||{})})}
 function sleep(ms){return new Promise(resolve=>setTimeout(resolve,ms))}
-function statCard(label,value,cls='',icon='∙',key=''){const cardAttr=key?` data-live-stat-card="${esc(key)}"`:'';const valueAttr=key?` data-live-stat="${esc(key)}"`:'';return `<section class="metric-card"${cardAttr}><span class="metric-icon ${cls}">${icon}</span><div><div class="metric-label">${esc(label)}</div><div class="metric-value ${cls}"${valueAttr}>${value}</div></div></section>`}
+function statCard(label,value,cls='',key=''){const valueAttr=key?` data-live-stat="${esc(key)}"`:'';return `<section class="metric-card"><div class="metric-card-content"><div class="metric-label">${esc(label)}</div><div class="metric-value ${cls}"${valueAttr}>${value}</div></div></section>`}
 let noticeTimer=null;function notify(msg,cls='good'){const el=document.getElementById('notice');if(!el)return;clearTimeout(noticeTimer);el.className=`notice ${cls} show`;el.innerHTML=esc(msg);noticeTimer=setTimeout(()=>{el.classList.remove('show')},2800)}
 function setButtonLoading(btn,on){if(!btn)return;if(on){if(!btn.dataset.label)btn.dataset.label=btn.innerHTML;btn.disabled=true;btn.classList.add('loading');btn.setAttribute('aria-busy','true');btn.innerHTML='<span class="btn-spinner" aria-hidden="true"></span>'}else{btn.disabled=false;btn.classList.remove('loading');btn.removeAttribute('aria-busy');btn.innerHTML=btn.dataset.label||'Сохранить';delete btn.dataset.label}}
 function nextUiPaint(){return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))}
@@ -1404,7 +1545,7 @@ function liveAttrs(seconds,online=true,mode='duration'){return `data-live-durati
 function tickLiveTimers(){const now=Date.now()/1000;document.querySelectorAll('[data-live-duration]').forEach(el=>{const base=Number(el.dataset.liveDuration||0);const since=Number(el.dataset.liveSince||now);const online=el.dataset.liveOnline==='1';const value=base+(online?Math.max(0,now-since):0);el.textContent=el.dataset.liveMode==='uptime'?fmtUptimeJs(value):fmtDurationLiveJs(value)});document.querySelectorAll('[data-live-seen]').forEach(el=>{const online=el.dataset.liveSeenOnline==='1';el.classList.toggle('online',online);liveSetText(el,relativeSeen(el.dataset.liveSeen,online))})}
 function liveSetText(el,value){if(el&&el.textContent!==String(value))el.textContent=String(value)}
 function liveSetTone(el,cls){if(!el)return;el.classList.remove('good','bad','warn');if(cls)el.classList.add(cls)}
-function updateLiveStat(key,value,cls=''){document.querySelectorAll(`[data-live-stat="${key}"]`).forEach(el=>{liveSetText(el,value);liveSetTone(el,cls)});document.querySelectorAll(`[data-live-stat-card="${key}"] .metric-icon`).forEach(el=>liveSetTone(el,cls))}
+function updateLiveStat(key,value,cls=''){document.querySelectorAll(`[data-live-stat="${key}"]`).forEach(el=>{liveSetText(el,value);liveSetTone(el,cls)})}
 function updateLiveProxy(proxy,field,value){document.querySelectorAll('[data-live-proxy-field]').forEach(el=>{if(el.dataset.liveProxy===proxy&&el.dataset.liveProxyField===field)liveSetText(el,value)})}
 function updateLiveClient(key,field,value){document.querySelectorAll('[data-live-client-field]').forEach(el=>{if(el.dataset.liveClient===key&&el.dataset.liveClientField===field)liveSetText(el,value)})}
 function updateLiveClientDurations(s,access=null){
@@ -1648,28 +1789,28 @@ const onlineGroups=proxies.filter(p=>(p.clients||[]).some(c=>c.online)).length;
 const runningCls=s.running?'good':'bad';
 return `<section class="stats-console"><div class="stats-command-grid"><div><span>Онлайн</span><strong data-live-stat="active">${esc(s.active||0)}</strong></div><div><span>Трафик за сутки</span><strong data-live-stat="trafficDay">${esc(s.trafficDayHuman||'0B')}</strong></div><div><span>Прокси включено</span><strong>${esc(enabled)} / ${esc(proxies.length)}</strong></div><div><span>Аптайм</span><strong data-live-stat="uptime" data-live-duration="${Number(s.uptimeSeconds||0)}" data-live-since="${Math.floor(Date.now()/1000)}" data-live-online="${s.running?'1':'0'}" data-live-mode="uptime">${esc(s.uptime||'—')}</strong></div></div></section><div class="stats-mosaic">`+[
 statsLane('Трафик',[
-statCard('За сутки',esc(s.trafficDayHuman||'0B'),'good','◷','trafficDay'),
-statCard('За неделю',esc(s.trafficWeekHuman||'0B'),'','◇','trafficWeek'),
-statCard('За месяц',esc(s.trafficMonthHuman||'0B'),'','▣','trafficMonth'),
-statCard('Всего',esc(s.trafficTotalHuman||'0B'),'','Σ','trafficTotal')
+statCard('За сутки',esc(s.trafficDayHuman||'0B'),'good','trafficDay'),
+statCard('За неделю',esc(s.trafficWeekHuman||'0B'),'','trafficWeek'),
+statCard('За месяц',esc(s.trafficMonthHuman||'0B'),'','trafficMonth'),
+statCard('Всего',esc(s.trafficTotalHuman||'0B'),'','trafficTotal')
 ],'traffic-lane'),
 statsLane('Онлайн',[
-statCard('В сети сейчас',esc(s.active||0),'good','◎','active'),
-statCard('Сегодня',esc(onlineToday),'','◷'),
-statCard('За неделю',esc(onlineWeek),'warn','◇'),
-statCard('За месяц',esc(onlineMonth),'','▣')
+statCard('В сети сейчас',esc(s.active||0),'good','active'),
+statCard('Сегодня',esc(onlineToday)),
+statCard('За неделю',esc(onlineWeek),'warn'),
+statCard('За месяц',esc(onlineMonth))
 ],'online-lane'),
 statsLane('Прокси',[
-statCard('Всего прокси',esc(proxies.length),'','Σ'),
-statCard('Включено',esc(enabled),enabled?'good':'','▶'),
-statCard('Выключено',esc(disabled),disabled?'bad':'','■'),
-statCard('Сейчас с онлайн',esc(onlineGroups),onlineGroups?'good':'','◎')
+statCard('Всего прокси',esc(proxies.length)),
+statCard('Включено',esc(enabled),enabled?'good':''),
+statCard('Выключено',esc(disabled),disabled?'bad':''),
+statCard('Сейчас с онлайн',esc(onlineGroups),onlineGroups?'good':'')
 ],'groups-lane'),
 statsLane('Пользователи',[
-statCard('Всего IP',esc(clients.length),'','◉'),
-statCard('Избранных',esc(favorites),'warn','★'),
-statCard('Заблокировано',esc(blocked),'bad','!'),
-statCard('Разрешено',esc(allowed),'good','✓')
+statCard('Всего IP',esc(clients.length)),
+statCard('Избранных',esc(favorites),'warn'),
+statCard('Заблокировано',esc(blocked),'bad'),
+statCard('Разрешено',esc(allowed),'good')
 ],'users-lane')
 ].join('')+'</div>'+statsAdvertisingHtml(s);
 }
@@ -1764,7 +1905,7 @@ if(state.accessTab==='favorites')panel=accessHistoryPanel(favorites,'Избра�
 else if(state.accessTab==='allowed')panel=accessRulesPanel('allow',allowedEntries);
 else if(state.accessTab==='blocked')panel=accessRulesPanel('block',blockedEntries);
 else panel=accessGroupedHistoryPanel(history,a);
-renderLoadedContent(c,`<section class="content-panel access-panel">${telemtDataStatusBanner(state.stats)}<div class="metrics-grid access-metrics">${statCard('Сейчас онлайн',esc(a.online),'good','●','accessOnline')}${statCard('Избранных',esc(favorites.length),'warn','★')}${statCard('Разрешено',esc(a.allowed),'good','✓')}${statCard('Заблокировано',esc(a.blocked),'bad','!')}</div><div class="access-tabs" role="tablist">${tabHtml}</div><section class="access-tab-panel ${state.accessTab}" role="tabpanel">${panel}</section></section>`);
+renderLoadedContent(c,`<section class="content-panel access-panel">${telemtDataStatusBanner(state.stats)}<div class="metrics-grid access-metrics">${statCard('Сейчас онлайн',esc(a.online),'good','accessOnline')}${statCard('Избранных',esc(favorites.length),'warn')}${statCard('Разрешено',esc(a.allowed),'good')}${statCard('Заблокировано',esc(a.blocked),'bad')}</div><div class="access-tabs" role="tablist">${tabHtml}</div><section class="access-tab-panel ${state.accessTab}" role="tabpanel">${panel}</section></section>`);
 bindAccessEvents();scheduleAccessPanelAlign();return true;
 }
 function bindAccessEvents(){
