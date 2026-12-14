@@ -9,6 +9,7 @@ import html
 import http.cookies
 import ipaddress
 import json
+import logging
 import math
 import os
 import re
@@ -163,7 +164,6 @@ from stats import (
     TELEGRAM_PING_TIMEOUT,
     connection_marketing_stats,
     country_name,
-    fetch_ipapi_geo,
     fetch_ipinfo_geo,
     fmt_bytes,
     fmt_duration,
@@ -265,6 +265,8 @@ from settings import (
 
 from routes import HTML_PAGE, Handler
 
+logger = logging.getLogger(__name__)
+
 def stats_collector_loop():
     while True:
         try:
@@ -273,7 +275,7 @@ def stats_collector_loop():
             purge_zero_traffic_clients()
             stats_payload_cached()
         except Exception:
-            pass
+            logger.exception("Background statistics collection failed")
         time.sleep(STATS_BACKGROUND_INTERVAL)
 
 def panel_listen_addresses(env):
@@ -286,6 +288,10 @@ def panel_listen_addresses(env):
     return addresses
 
 def main():
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
     init_db()
     mtproto_control.render_connect_page()
     apply_access_rules()

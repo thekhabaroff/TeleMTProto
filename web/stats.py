@@ -3,6 +3,7 @@ import datetime as dt
 import errno
 import ipaddress
 import json
+import logging
 import math
 import queue
 import re
@@ -10,9 +11,10 @@ import selectors
 import socket
 import threading
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
+
+logger = logging.getLogger(__name__)
 from config import load_env, safe_int
 from database import (
     bot_cleanup_settings,
@@ -38,6 +40,7 @@ from telemt import (
     proxy_traffic_totals,
     public_connect_url,
     stable_telemt_runtime_snapshot,
+    telemt_data_status_snapshot,
     traffic_stamps,
     update_proxy_client_sessions,
 )
@@ -418,40 +421,6 @@ def fetch_ipinfo_geo(ip):
         return None
     return ipinfo_geo_item(item)
 
-def fetch_ipapi_geo(lookup):
-    if not lookup:
-        return {}
-    try:
-        payload = json.dumps(lookup).encode("utf-8")
-        req = urllib.request.Request(
-            "http://ip-api.com/batch?fields=query,status,country,regionName,city,lat,lon,isp,org,as",
-            data=payload,
-            headers={"Content-Type": "application/json"},
-        )
-        with urllib.request.urlopen(req, timeout=3) as response:
-            data = json.loads(response.read().decode("utf-8", "ignore"))
-    except Exception:
-        return {}
-    updates = {}
-    for item in data if isinstance(data, list) else []:
-        ip = item.get("query")
-        if ip not in lookup:
-            continue
-        if item.get("status") == "success":
-            country = geo_name(item.get("country"))
-            region = geo_name(item.get("regionName"))
-            city = geo_name(item.get("city"))
-            parts = [part for part in (country, region, city) if part]
-            geo = ", ".join(parts) or "—"
-            provider = geo_name(item.get("isp") or item.get("org") or item.get("as"))
-            updates[ip] = {
-                "geo": geo,
-                "lat": safe_geo_float(item.get("lat")),
-                "lon": safe_geo_float(item.get("lon")),
-                "provider": provider,
-            }
-    return updates
-
 GEO_REFRESH_LOCK = threading.Lock()
 
 GEO_REFRESH_LAST = 0
@@ -692,32 +661,24 @@ def refresh_geo_cache(ips):
         return
 
     updates = {}
-    fallback = []
+    failed_lookups = 0
+    failure_type = ""
     for ip in attempted:
         try:
             item = fetch_ipinfo_geo(ip)
-        except Exception:
+        except Exception as exc:
+            failed_lookups += 1
+            failure_type = type(exc).__name__
             item = None
         if item and (item["geo"] != "—" or item["lat"] is not None or item.get("provider")):
             updates[ip] = item
-            if not item.get("provider"):
-                fallback.append(ip)
-        else:
-            fallback.append(ip)
 
-    for ip, fallback_item in fetch_ipapi_geo(fallback).items():
-        existing = updates.get(ip)
-        if existing:
-            if not existing.get("provider"):
-                existing["provider"] = fallback_item.get("provider", "")
-            if existing.get("geo") in ("", "—") and fallback_item.get("geo") not in ("", "—"):
-                existing["geo"] = fallback_item["geo"]
-            if existing.get("lat") is None:
-                existing["lat"] = fallback_item.get("lat")
-            if existing.get("lon") is None:
-                existing["lon"] = fallback_item.get("lon")
-        else:
-            updates[ip] = fallback_item
+    if failed_lookups:
+        logger.warning(
+            "GeoIP lookup failed for %d address(es) (%s)",
+            failed_lookups,
+            failure_type,
+        )
 
     with db() as conn:
         for ip in attempted:
@@ -772,7 +733,7 @@ def schedule_geo_refresh(ips):
         try:
             refresh_geo_cache(ips)
         except Exception:
-            pass
+            logger.exception("Background GeoIP cache refresh failed")
         finally:
             GEO_REFRESH_LOCK.release()
 
@@ -882,6 +843,7 @@ def stats_payload():
         })
     return {
         "ts": payload_ts,
+        "telemtDataStatus": telemt_data_status_snapshot(),
         "running": docker_running(),
         "domain": env.get("SERVER_IP", ""),
         "proxyPort": env.get("PROXY_PORT", ""),

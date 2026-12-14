@@ -3,6 +3,7 @@ import datetime as dt
 import hashlib
 import ipaddress
 import json
+import logging
 import re
 import secrets
 import threading
@@ -28,7 +29,85 @@ from database import (
     checkpoint_db,
     db,
     read_users,
+    stat_get,
+    stat_set,
 )
+
+TELEMT_STATUS_LOCK = threading.Lock()
+TELEMT_STATUS_PERSIST_INTERVAL = 60
+TELEMT_SOURCE_STATUS = {
+    "users": {"available": None, "checked_at": 0, "last_success_at": 0, "persisted_at": 0, "error": ""},
+    "metrics": {"available": None, "checked_at": 0, "last_success_at": 0, "persisted_at": 0, "error": ""},
+}
+
+
+def _record_telemt_source_status(source, available, error=""):
+    if source not in TELEMT_SOURCE_STATUS:
+        return
+    now = int(time.time())
+    persist_success = False
+    with TELEMT_STATUS_LOCK:
+        status = TELEMT_SOURCE_STATUS[source]
+        status["available"] = bool(available)
+        status["checked_at"] = now
+        status["error"] = "" if available else error
+        if available:
+            status["last_success_at"] = now
+            if now - status["persisted_at"] >= TELEMT_STATUS_PERSIST_INTERVAL:
+                status["persisted_at"] = now
+                persist_success = True
+    if persist_success:
+        try:
+            stat_set(f"telemt_status_{source}_last_success", now)
+        except Exception:
+            logging.getLogger(__name__).exception("Could not persist Telemt source status")
+
+
+def telemt_data_status_snapshot():
+    now = int(time.time())
+    with TELEMT_STATUS_LOCK:
+        sources = {name: dict(value) for name, value in TELEMT_SOURCE_STATUS.items()}
+    for name, source in sources.items():
+        last_success = safe_int(source["last_success_at"], 0)
+        if not last_success:
+            try:
+                last_success = safe_int(stat_get(f"telemt_status_{name}_last_success", "0"), 0)
+            except Exception:
+                last_success = 0
+        checked_at = safe_int(source["checked_at"], 0)
+        available = source["available"]
+        if available is True:
+            state = "fresh"
+        elif last_success:
+            state = "stale"
+        elif available is False:
+            state = "unavailable"
+        else:
+            state = "checking"
+        source.update({
+            "state": state,
+            "available": available,
+            "checkedAt": checked_at or None,
+            "lastSuccessAt": last_success or None,
+            "ageSeconds": max(0, now - last_success) if last_success else None,
+            "error": source["error"],
+        })
+        source.pop("checked_at", None)
+        source.pop("last_success_at", None)
+        source.pop("persisted_at", None)
+    states = [source["state"] for source in sources.values()]
+    if all(state == "fresh" for state in states):
+        overall = "fresh"
+    elif any(state == "fresh" for state in states):
+        overall = "partial"
+    elif any(state == "stale" for state in states):
+        overall = "stale"
+    elif all(state == "checking" for state in states):
+        overall = "checking"
+    else:
+        overall = "unavailable"
+    return {"overall": overall, "generatedAt": now, "sources": sources}
+
 
 def build_fake_secret(raw, domain):
     raw = (raw or "").strip().lower()
@@ -364,9 +443,12 @@ def stored_telemt_metric_totals():
 def telemt_metrics_snapshot():
     try:
         with urllib.request.urlopen("http://127.0.0.1:9090/metrics", timeout=2) as response:
-            return response.read().decode("utf-8", "ignore")
+            metrics = response.read().decode("utf-8", "ignore")
     except Exception:
+        _record_telemt_source_status("metrics", False, "request_failed")
         return None
+    _record_telemt_source_status("metrics", True)
+    return metrics
 
 def collect_traffic(metrics=None, process_generation=""):
     if metrics is not None:
@@ -412,11 +494,17 @@ def telemt_users_api():
         with urllib.request.urlopen("http://127.0.0.1:9091/v1/users", timeout=2) as response:
             payload = json.loads(response.read().decode("utf-8", "ignore"))
     except Exception:
+        _record_telemt_source_status("users", False, "request_failed")
         return []
     if not isinstance(payload, dict) or not payload.get("ok"):
+        _record_telemt_source_status("users", False, "invalid_response")
         return []
-    users = payload.get("data") or []
-    return users if isinstance(users, list) else []
+    users = payload.get("data")
+    if not isinstance(users, list):
+        _record_telemt_source_status("users", False, "invalid_response")
+        return []
+    _record_telemt_source_status("users", True)
+    return users
 
 def telemt_runtime_snapshot():
     active_by_user = {}
