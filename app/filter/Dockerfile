@@ -3,7 +3,7 @@ FROM debian:stable-slim
 LABEL org.opencontainers.image.title="TeleMTProto filter"
 
 ARG TARGETARCH
-ARG ZAPRET2_VERSION=v1.0.7
+ARG ZAPRET2_VERSION=v1.0.9
 ARG ZAPRET2_SHA256=547a5dce3f4820721a425680ea3f7f3971b7e9c772b8c795dd2d623148da0928
 
 RUN set -eux; \
