@@ -495,7 +495,7 @@ function preparePageCanvas(){var viewport=document.querySelector('.telemtproto-p
 preparePageCanvas();
 function trackConnectView(){try{fetch('/api/public/connect-view',{method:'POST',credentials:'same-origin',cache:'no-store',keepalive:true,headers:{'Content-Type':'application/json'},body:'{}'}).catch(function(){})}catch(e){}}
 trackConnectView();
-function closePage(){try{if(window.Telegram&&window.Telegram.WebApp&&typeof window.Telegram.WebApp.close==='function')window.Telegram.WebApp.close()}catch(e){}try{window.open('','_self');window.close()}catch(e){}setTimeout(function(){if(document.visibilityState==='hidden')return;try{if(history.length>1){history.back();return}}catch(e){}try{location.replace('about:blank')}catch(e){document.documentElement.innerHTML=''}},180)}
+function closePage(){try{if(window.Telegram&&window.Telegram.WebApp&&typeof window.Telegram.WebApp.close==='function')window.Telegram.WebApp.close()}catch(e){}try{window.close()}catch(e){}setTimeout(function(){if(document.visibilityState==='hidden')return;try{if(history.length>1)history.back()}catch(e){}},180)}
 function scheduleClose(){if(closeTimer)clearTimeout(closeTimer);closeTimer=setTimeout(closePage,15000);}
 function go(){if(done)return;done=true;scheduleClose();window.location.href=TG;}
 scheduleClose();

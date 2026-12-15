@@ -914,7 +914,10 @@ def apply_access_rules():
     return True, ""
 
 def proxy_container_state():
-    return mtproto_control.container_state("telemt")
+    running, health = mtproto_control.container_state("telemt")
+    if health != "missing":
+        return running, health
+    return mtproto_control.container_state("mtproto-proxy")
 
 def wait_for_proxy_state(expected_running, timeout=55):
     deadline = time.monotonic() + timeout

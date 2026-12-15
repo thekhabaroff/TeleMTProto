@@ -211,6 +211,10 @@ def _init_db_schema():
                 visits INTEGER DEFAULT 1,
                 PRIMARY KEY (run_id, visitor_id)
             );
+            CREATE INDEX IF NOT EXISTS idx_connect_visitors_last_seen
+                ON connect_visitors(last_seen);
+            CREATE INDEX IF NOT EXISTS idx_connection_profile_visitors_last_seen
+                ON connection_profile_visitors(last_seen);
             CREATE INDEX IF NOT EXISTS idx_connection_profile_runs_active
                 ON connection_profile_runs(ended_at, id);
             CREATE INDEX IF NOT EXISTS idx_connection_profile_visitors_run
@@ -468,8 +472,40 @@ def stat_set(key, value):
             (key, str(value)),
         )
 
+def connect_analytics_settings():
+    analytics_enabled = str(stat_get("connect_analytics_enabled", "1") or "1").lower() in ("1", "true", "yes", "on")
+    geo_enabled = str(stat_get("connect_geo_lookup_enabled", "1") or "1").lower() in ("1", "true", "yes", "on")
+    retention_days = safe_int(stat_get("connect_visitor_retention_days", "0"), 0)
+    if retention_days not in (0, 90, 180, 365):
+        retention_days = 0
+    return {"connectAnalyticsEnabled": analytics_enabled, "geoLookupEnabled": geo_enabled, "visitorRetentionDays": retention_days}
+
+def save_connect_analytics_settings(analytics_enabled, geo_enabled, retention_days):
+    if retention_days not in (0, 90, 180, 365):
+        return False
+    stat_set("connect_analytics_enabled", "1" if analytics_enabled else "0")
+    stat_set("connect_geo_lookup_enabled", "1" if geo_enabled else "0")
+    stat_set("connect_visitor_retention_days", retention_days)
+    return True
+
+def cleanup_connect_analytics(now=None):
+    now = safe_int(now, int(time.time()))
+    retention_days = connect_analytics_settings()["visitorRetentionDays"]
+    if retention_days <= 0:
+        return 0
+    last_cleanup = safe_int(stat_get("connect_analytics_cleanup_at", "0"), 0)
+    if now - last_cleanup < 86400:
+        return 0
+    cutoff = now - retention_days * 86400
+    with db() as conn:
+        removed = conn.execute("DELETE FROM connect_visitors WHERE last_seen<?", (cutoff,)).rowcount
+        conn.execute("DELETE FROM connection_profile_visitors WHERE last_seen<?", (cutoff,))
+    stat_set("connect_analytics_cleanup_at", now)
+    return max(0, safe_int(removed, 0))
+
 def record_connect_visit(visitor_id):
     now = int(time.time())
+    cleanup_connect_analytics(now)
     with db() as conn:
         conn.execute(
             """

@@ -25,11 +25,14 @@ from auth import (
 from config import load_env, safe_int, validate_username
 from database import (
     connection_profile_name,
+    connect_analytics_settings,
+    cleanup_connect_analytics,
     db,
     init_db,
     record_connect_visit,
     start_connection_profile_run,
     stat_set,
+    save_connect_analytics_settings,
 )
 from settings import (
     access_payload,
@@ -58,12 +61,12 @@ from settings import (
     update_admin_credentials,
     update_proxy_settings,
 )
-from stats import invalidate_stats_cache, stats_payload_cached, telegram_ping_snapshot
+from stats import invalidate_stats_cache, proxy_client_page, stats_live_payload, stats_payload_cached, telegram_ping_snapshot
 from telemt import (
     access_rules_snapshot,
     apply_access_rules,
-    docker_running,
     flush_traffic_snapshot,
+    proxy_container_state,
     restart_proxy,
     restore_access_rules_snapshot,
     validate_entry,
@@ -175,12 +178,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_html()
             return
         if path == "/api/bootstrap":
+            proxy_running, proxy_health = proxy_container_state()
             self.send_json({
                 "setupRequired": not has_admin(),
                 "authenticated": self.authenticated(),
                 "name": load_env().get("PROXY_NAME") or "MTProto Proxy",
                 "logoUrl": load_env().get("PROXY_LOGO_URL", ""),
-                "running": docker_running(),
+                "running": proxy_running,
+                "proxyHealth": proxy_health,
             })
             return
         if path == "/api/stats":
@@ -189,19 +194,77 @@ class Handler(BaseHTTPRequestHandler):
             query = urllib.parse.parse_qs(self.parsed().query)
             self.send_json(stats_payload_cached(force=query.get("fresh", ["0"])[0] == "1"))
             return
+        if path == "/api/stats/live":
+            if not self.require_auth():
+                return
+            self.send_json(stats_live_payload())
+            return
         if path == "/api/service/ping":
             if not self.require_auth():
                 return
             ping = telegram_ping_snapshot()
+            proxy_running, proxy_health = proxy_container_state()
             self.send_json({
                 "telegramPingMs": ping["ms"],
                 "telegramPingCheckedAt": ping["checked_at"],
+                "running": proxy_running,
+                "proxyHealth": proxy_health,
             })
+            return
+        if path == "/api/stats/clients":
+            if not self.require_auth():
+                return
+            query = urllib.parse.parse_qs(self.parsed().query)
+            def value(name, default=""):
+                return query.get(name, [default])[0]
+            fields = {name: value(name) for name in ("ip", "proxy", "country", "region", "city", "provider")}
+            result = proxy_client_page(
+                value("proxy"),
+                value("group", "regular"),
+                value("page", "1"),
+                {
+                    "q": value("q"),
+                    "status": value("status", "all"),
+                    "sort": value("sort", "activeSince"),
+                    "dir": value("dir", "desc"),
+                    "fields": fields,
+                },
+            )
+            self.send_json(result)
             return
         if path == "/api/access":
             if not self.require_auth():
                 return
-            self.send_json(access_payload())
+            query = urllib.parse.parse_qs(self.parsed().query)
+            page = safe_int(query.get("page", ["1"])[0], 1)
+            group = query.get("group", ["all"])[0]
+            self.send_json(access_payload(page=page, group=group))
+            return
+        if path == "/api/access/conflicts":
+            if not self.require_auth():
+                return
+            query = urllib.parse.parse_qs(self.parsed().query)
+            entry = validate_entry(query.get("entry", [""])[0])
+            mode = query.get("mode", [""])[0]
+            proxy = validate_username(query.get("proxy", [""])[0]) if mode == "allow" else ""
+            if not entry or mode not in ("block", "allow") or (mode == "allow" and not proxy):
+                self.send_json({"error": "Укажите корректные данные правила"}, 400)
+                return
+            candidate = ipaddress.ip_network(entry, strict=False)
+            with db() as conn:
+                if mode == "block":
+                    rows = conn.execute("SELECT proxy,entry FROM proxy_allowed").fetchall()
+                else:
+                    rows = conn.execute("SELECT '' proxy,entry FROM blocked WHERE mode='block'").fetchall()
+            conflicts = []
+            for row in rows:
+                try:
+                    existing = ipaddress.ip_network(row["entry"], strict=False)
+                    if candidate.version == existing.version and candidate.overlaps(existing):
+                        conflicts.append({"entry": row["entry"], "proxy": row["proxy"], "exact": row["entry"] == entry})
+                except ValueError:
+                    continue
+            self.send_json({"conflicts": conflicts})
             return
         if path == "/api/settings":
             if not self.require_auth():
@@ -240,6 +303,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"ok": True, "trafficTotal": payload.get("trafficTotal", 0)})
             return
         if path == "/api/public/connect-view":
+            cleanup_connect_analytics()
+            if not connect_analytics_settings()["connectAnalyticsEnabled"]:
+                clear_cookie = f"{CONNECT_VISITOR_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0"
+                self.send_json({"ok": True, "tracked": False}, cookie=clear_cookie)
+                return
             visitor_id = connect_visitor_id(self.headers, self.client_address)
             record_connect_visit(visitor_id)
             self.send_json(
@@ -420,6 +488,20 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/access/ip/action":
             ok, err = set_access_ip_action(data)
             self.send_json({"ok": ok, "error": err} if not ok else {"ok": True}, 200 if ok else 400)
+            return
+        if path == "/api/settings/privacy":
+            retention_days = safe_int(data.get("visitorRetentionDays"), -1)
+            if retention_days not in (0, 90, 180, 365):
+                self.send_json({"error": "Выберите срок хранения из списка"}, 400)
+                return
+            raw_geo_enabled = data.get("geoLookupEnabled", True)
+            geo_enabled = raw_geo_enabled is True or str(raw_geo_enabled).strip().lower() in ("1", "true", "yes", "on")
+            raw_analytics_enabled = data.get("connectAnalyticsEnabled", True)
+            analytics_enabled = raw_analytics_enabled is True or str(raw_analytics_enabled).strip().lower() in ("1", "true", "yes", "on")
+            if not save_connect_analytics_settings(analytics_enabled, geo_enabled, retention_days):
+                self.send_json({"error": "Не удалось сохранить настройки аналитики"}, 400)
+                return
+            self.send_json({"ok": True, "settings": settings_payload()})
             return
         if path == "/api/settings/proxy":
             schedule_enabled = bool(data.get("profileScheduleEnabled"))

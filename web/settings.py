@@ -36,6 +36,7 @@ from database import (
     BOT_CLEANUP_MIN_MINUTES,
     bot_cleanup_settings,
     connection_profile_name,
+    connect_analytics_settings,
     db,
     init_db,
     primary_user,
@@ -61,6 +62,7 @@ from telemt import (
     docker_running,
     entry_matches_ip,
     proxy_allowed_map,
+    proxy_container_state,
     public_connect_url,
     restore_access_rules_snapshot,
     start_proxy,
@@ -158,7 +160,7 @@ def set_bot_cleanup_settings(data):
     invalidate_stats_cache()
     return True, "", {"enabled": enabled, "minutes": minutes}
 
-def access_payload():
+def access_payload(page=1, group="all"):
     cleanup_enabled, cleanup_minutes = bot_cleanup_settings()
     stats_snapshot = stats_payload_cached()
     purge_zero_traffic_clients()
@@ -204,6 +206,12 @@ def access_payload():
         zero_traffic_count = conn.execute(
             "SELECT COUNT(*) FROM proxy_clients WHERE COALESCE(traffic_bytes,0)=0"
         ).fetchone()[0]
+        history_group = "favorite" if group == "favorite" else "all"
+        history_total = safe_int(history_counts["favorites"], 0) if history_group == "favorite" else safe_int(history_counts["total"], 0)
+        page_size = 100
+        page_count = max(1, math.ceil(history_total / page_size))
+        page = min(page_count, max(1, safe_int(page, 1)))
+        favorite_filter = "WHERE MAX(COALESCE(pc.favorite,0), COALESCE(s.favorite,0))>0" if history_group == "favorite" else ""
         history = conn.execute(
             """
             SELECT pc.proxy, pc.proxy proxy_name,
@@ -218,9 +226,11 @@ def access_payload():
                    MAX(COALESCE(pc.favorite,0), COALESCE(s.favorite,0)) favorite
             FROM proxy_clients pc
             LEFT JOIN seen_ips s ON s.ip=pc.ip
+            """ + favorite_filter + """
             ORDER BY favorite DESC, pc.last_seen DESC, pc.proxy, pc.ip
-            LIMIT 400
-            """
+            LIMIT ? OFFSET ?
+            """,
+            (page_size, (page - 1) * page_size),
         ).fetchall()
     block_set = {row["entry"] for row in block_entries}
     allowed_by_proxy = proxy_allowed_map()
@@ -234,7 +244,13 @@ def access_payload():
         "botCleanupCandidateCount": safe_int(zero_traffic_count, 0),
         "historyTotal": safe_int(history_counts["total"], 0),
         "favoriteHistoryTotal": safe_int(history_counts["favorites"], 0),
-        "historyLimit": 400,
+        "favoriteOnline": sum(safe_int(proxy.get("favoriteOnlineCount"), 0) for proxy in stats_snapshot.get("proxies", [])),
+        "regularOnline": sum(safe_int(proxy.get("regularOnlineCount"), 0) for proxy in stats_snapshot.get("proxies", [])),
+        "historyPage": page,
+        "historyPages": page_count,
+        "historyPageSize": page_size,
+        "historyGroup": history_group,
+        "historyVisibleTotal": history_total,
         "entries": [],
         "blockedEntries": [dict(row) for row in block_entries],
         "allowedEntries": [dict(row) for row in allow_entries],
@@ -377,7 +393,7 @@ def settings_payload():
     primary_name = primary_username()
     _active_by_user, _recent_by_user, active_counts, _user_octets = telemt_runtime_snapshot()
     users = read_users(include_disabled=True)
-    proxy_running = docker_running()
+    proxy_running, proxy_health = proxy_container_state()
     with db() as conn:
         row = conn.execute("SELECT username FROM panel_admin WHERE id=1").fetchone()
     legacy_hide_logo = str(env.get("PROXY_HIDE_LOGO", "0") or "0").lower() in ("1", "true", "yes", "on")
@@ -388,6 +404,7 @@ def settings_payload():
         show_telegram_logo = "1" if not legacy_hide_logo and not has_logo_url else "0"
     if not show_service_logo:
         show_service_logo = "1" if not legacy_hide_logo and has_logo_url else "0"
+    analytics_settings = connect_analytics_settings()
     return {
         "domain": env.get("SERVER_IP", ""),
         "panelDomain": env.get("PANEL_DOMAIN") or env.get("SERVER_IP", ""),
@@ -423,6 +440,7 @@ def settings_payload():
         "maskPort": env.get("MTPROTO_MASK_PORT", "18443"),
         "panelPort": env.get("PANEL_PORT", "9088"),
         "running": proxy_running,
+        "proxyHealth": proxy_health,
         "primaryUser": primary_name,
         "connectUrl": public_connect_url(env),
         "panelCookieName": env.get("PANEL_COOKIE_NAME", ""),
@@ -431,6 +449,7 @@ def settings_payload():
         "adminUsername": row["username"] if row else "",
         "sessionCookie": SESSION_COOKIE,
         "activeSessions": active_session_count(),
+        **analytics_settings,
         "users": [user_payload(user, env, primary_name, active_counts, proxy_running) for user in users],
     }
 
