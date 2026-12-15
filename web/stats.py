@@ -253,12 +253,13 @@ def fmt_duration(seconds):
 def proxy_client_rows(active_by_user):
     blocked = blocked_entries()
     allowed_by_proxy = proxy_allowed_map()
+    ignored_pairs = ignored_client_pairs()
     day_stamp, week_stamp, month_stamp = traffic_stamps()
     with db() as conn:
         rows = conn.execute(
             """
             SELECT pc.proxy, pc.ip, pc.first_seen, pc.last_seen, pc.total_seconds,
-                   pc.active_since, pc.favorite, COALESCE(pc.traffic_bytes,0) traffic_bytes,
+                   pc.active_since, MAX(COALESCE(pc.favorite,0),COALESCE(si.favorite,0)) favorite, COALESCE(pc.traffic_bytes,0) traffic_bytes,
                    COALESCE(pc.traffic_day_bytes,0) traffic_day_bytes,
                    COALESCE(pc.traffic_week_bytes,0) traffic_week_bytes,
                    COALESCE(pc.traffic_month_bytes,0) traffic_month_bytes,
@@ -306,41 +307,75 @@ def proxy_client_rows(active_by_user):
     grouped = {}
     for row in rows:
         proxy = row["proxy"]
-        online = row["ip"] in active_by_user.get(proxy, set())
+        pair = (proxy, row["ip"])
+        online = row["ip"] in active_by_user.get(proxy, set()) and pair not in ignored_pairs
         day_traffic = safe_int(row["traffic_day_bytes"], 0) if row["traffic_day_stamp"] == day_stamp else 0
         week_traffic = safe_int(row["traffic_week_bytes"], 0) if row["traffic_week_stamp"] == week_stamp else 0
         month_traffic = safe_int(row["traffic_month_bytes"], 0) if row["traffic_month_stamp"] == month_stamp else 0
         item = {
-            "ip": row["ip"],
-            "geo": row["geo"],
-            "provider": row["provider"],
-            "lat": row["geo_lat"],
-            "lon": row["geo_lon"],
-            "online": online,
+            "ip": row["ip"], "geo": row["geo"], "provider": row["provider"],
+            "lat": row["geo_lat"], "lon": row["geo_lon"], "online": online,
             "favorite": bool(row["favorite"]),
             "blocked": entry_matches_ip(row["ip"], blocked),
             "allowed": entry_matches_ip(row["ip"], allowed_by_proxy.get(proxy, set())),
-            "firstSeen": row["first_seen"],
-            "lastSeen": row["last_seen"],
+            "firstSeen": row["first_seen"], "lastSeen": row["last_seen"],
             "activeSince": row["active_since"],
             "totalSeconds": safe_int(row["total_seconds"], 0),
             "totalTime": fmt_duration(row["total_seconds"]),
             "totalTraffic": safe_int(row["traffic_bytes"], 0),
             "totalTrafficHuman": fmt_bytes(row["traffic_bytes"]),
-            "dayTraffic": day_traffic,
-            "dayTrafficHuman": fmt_bytes(day_traffic),
-            "weekTraffic": week_traffic,
-            "weekTrafficHuman": fmt_bytes(week_traffic),
-            "monthTraffic": month_traffic,
-            "monthTrafficHuman": fmt_bytes(month_traffic),
-            "trafficSeries": daily.get((proxy, row["ip"]), []),
-            "onlineSeries": online_daily.get((proxy, row["ip"]), []),
+            "dayTraffic": day_traffic, "dayTrafficHuman": fmt_bytes(day_traffic),
+            "weekTraffic": week_traffic, "weekTrafficHuman": fmt_bytes(week_traffic),
+            "monthTraffic": month_traffic, "monthTrafficHuman": fmt_bytes(month_traffic),
+            "trafficSeries": daily.get(pair, []), "onlineSeries": online_daily.get(pair, []),
         }
         grouped.setdefault(proxy, []).append(item)
+
+    today = dt.date.today()
+    starts = {
+        "today": int(dt.datetime.combine(today, dt.time.min).timestamp()),
+        "week": int(dt.datetime.combine(today - dt.timedelta(days=6), dt.time.min).timestamp()),
+        "month": int(dt.datetime.combine(today - dt.timedelta(days=29), dt.time.min).timestamp()),
+    }
+    by_proxy, unique_by_ip = {}, {}
     for proxy, items in grouped.items():
-        items.sort(key=lambda x: (-safe_int(x["firstSeen"], 0), x["ip"]))
-        grouped[proxy] = items[:80]
-    return grouped
+        items.sort(key=lambda item: (-safe_int(item["firstSeen"], 0), item["ip"]))
+        favorites = [item for item in items if item["favorite"]]
+        regular = [item for item in items if not item["favorite"]]
+        by_proxy[proxy] = {
+            "total": len(items),
+            "online": sum(bool(item["online"]) for item in items),
+            "blocked": sum(bool(item["blocked"]) for item in items),
+            "favorites": len(favorites),
+            "favoriteOnline": sum(bool(item["online"]) for item in favorites),
+            "regular": len(regular),
+            "regularOnline": sum(bool(item["online"]) for item in regular),
+        }
+        for item in items:
+            previous = unique_by_ip.get(item["ip"])
+            if previous is None:
+                unique_by_ip[item["ip"]] = {
+                    "favorite": bool(item["favorite"]), "blocked": bool(item["blocked"]),
+                    "online": bool(item["online"]), "lastSeen": safe_int(item["lastSeen"], 0),
+                }
+                continue
+            previous["favorite"] = previous["favorite"] or bool(item["favorite"])
+            previous["blocked"] = previous["blocked"] or bool(item["blocked"])
+            previous["online"] = previous["online"] or bool(item["online"])
+            previous["lastSeen"] = max(previous["lastSeen"], safe_int(item["lastSeen"], 0))
+
+    summary = {
+        "byProxy": by_proxy,
+        "uniqueClientIps": len(unique_by_ip),
+        "favoriteClientIps": sum(item["favorite"] for item in unique_by_ip.values()),
+        "blockedClientIps": sum(item["blocked"] for item in unique_by_ip.values()),
+    }
+    for period, start in starts.items():
+        summary[f"uniqueOnline{period.title()}"] = sum(
+            item["online"] or item["lastSeen"] >= start for item in unique_by_ip.values()
+        )
+    return {proxy: items[:80] for proxy, items in grouped.items()}, summary
+
 
 def geo_map(ips):
     if not ips:
@@ -812,13 +847,13 @@ def stats_payload():
         traffic[period] = max(safe_int(traffic.get(period), 0), safe_int(value, 0))
     connect_url = public_connect_url(env)
     primary_name = primary_username()
-    client_rows = proxy_client_rows(active_by_user)
+    client_rows, client_summary = proxy_client_rows(active_by_user)
     telegram_ping = telegram_ping_snapshot()
     proxies = []
     for user in users:
         username = user["username"]
         clients = client_rows.get(username, [])
-        online_clients = [item for item in clients if item["online"]]
+        counts = client_summary["byProxy"].get(username, {})
         user_traffic = traffic_by_proxy.get(username, {})
         user_total_traffic = safe_int(user_traffic.get("total"), 0)
         user_day_traffic = safe_int(user_traffic.get("day"), 0)
@@ -831,8 +866,14 @@ def stats_payload():
             "connectUrl": connect_url if username == primary_name else "",
             "displayUrl": display_connect_url(env.get("SERVER_IP", ""), env.get("PROXY_PORT", ""), build_fake_secret(user["secret"], env.get("FAKE_DOMAIN") or env.get("SERVER_IP") or "")),
             "tgUrl": direct_tg_url(env.get("SERVER_IP", ""), env.get("PROXY_PORT", ""), build_fake_secret(user["secret"], env.get("FAKE_DOMAIN") or env.get("SERVER_IP") or "")),
-            "online": len(online_clients),
-            "connections": safe_int(connection_counts.get(username), len(online_clients)),
+            "online": safe_int(counts.get("online"), 0),
+            "connections": safe_int(connection_counts.get(username), safe_int(counts.get("online"), 0)),
+            "clientCount": safe_int(counts.get("total"), 0),
+            "blockedCount": safe_int(counts.get("blocked"), 0),
+            "favoriteClientCount": safe_int(counts.get("favorites"), 0),
+            "favoriteOnlineCount": safe_int(counts.get("favoriteOnline"), 0),
+            "regularClientCount": safe_int(counts.get("regular"), 0),
+            "regularOnlineCount": safe_int(counts.get("regularOnline"), 0),
             "totalTraffic": user_total_traffic,
             "totalTrafficHuman": fmt_bytes(user_total_traffic),
             "dayTraffic": user_day_traffic,
@@ -869,6 +910,7 @@ def stats_payload():
         ),
         "active": current_users,
         "activeClients": active_client_pairs,
+        **client_summary,
         "activeConnections": current_connections,
         "max": previous_max,
         "trafficRx": traffic["rx"],

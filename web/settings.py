@@ -191,6 +191,19 @@ def access_payload():
             ORDER BY pa.allowed_at DESC, pa.proxy, pa.entry
             """
         ).fetchall()
+        history_counts = conn.execute(
+            """
+            SELECT COUNT(*) total,
+                   COALESCE(SUM(CASE
+                       WHEN MAX(COALESCE(pc.favorite,0), COALESCE(s.favorite,0))>0 THEN 1
+                       ELSE 0
+                   END),0) favorites
+            FROM proxy_clients pc LEFT JOIN seen_ips s ON s.ip=pc.ip
+            """
+        ).fetchone()
+        zero_traffic_count = conn.execute(
+            "SELECT COUNT(*) FROM proxy_clients WHERE COALESCE(traffic_bytes,0)=0"
+        ).fetchone()[0]
         history = conn.execute(
             """
             SELECT pc.proxy, pc.proxy proxy_name,
@@ -218,6 +231,10 @@ def access_payload():
         "allowed": len(allow_entries),
         "botCleanupEnabled": cleanup_enabled,
         "botCleanupMinutes": cleanup_minutes,
+        "botCleanupCandidateCount": safe_int(zero_traffic_count, 0),
+        "historyTotal": safe_int(history_counts["total"], 0),
+        "favoriteHistoryTotal": safe_int(history_counts["favorites"], 0),
+        "historyLimit": 400,
         "entries": [],
         "blockedEntries": [dict(row) for row in block_entries],
         "allowedEntries": [dict(row) for row in allow_entries],

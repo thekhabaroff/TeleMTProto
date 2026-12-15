@@ -1214,6 +1214,28 @@ body,.shell{background:var(--bg)!important;color:var(--text)}
 @media(max-width:860px){.service-control{width:100%}.service-control .top-service{flex:1;max-width:none}.client-filter-toolbar{grid-template-columns:minmax(180px,1fr) minmax(130px,170px)}.client-filter-reset,.client-advanced-filters{grid-row:2}.client-advanced-filters{justify-self:end}.client-advanced-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:560px){.client-filter-toolbar{grid-template-columns:1fr 1fr}.client-quick-search{grid-column:1/-1}.client-status-select{width:100%}.client-status-select select{flex:1}.client-filter-reset{width:100%}.client-advanced-filters{justify-self:stretch}.client-advanced-filters summary{justify-content:center}.client-advanced-grid{grid-template-columns:1fr 1fr}.service-control .top-service{font-size:11px}}
 </style>
+<style id="telemtproto-clarity-refinements">
+.service-control{flex-wrap:wrap;min-width:0}
+.service-control .top-service{box-sizing:border-box!important;display:flex!important;flex:0 1 270px!important;width:auto!important;min-width:0!important;max-width:270px!important;overflow:visible!important}
+.service-control .top-service-copy{min-width:0;display:flex!important;flex:1 1 auto;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:3px 7px;white-space:normal!important;line-height:1.2}
+.service-control .top-service-state{min-width:0;white-space:normal;overflow-wrap:anywhere}
+.service-control .top-service-ping{flex:0 0 auto;white-space:nowrap}
+.top-service-toggle{flex:0 0 auto}
+.telemt-data-status{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-items:start}
+.telemt-data-heading{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
+.telemt-data-summary{min-width:0}
+.telemt-data-details{width:100%}
+.telemt-data-sources{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:8px;width:100%}
+.telemt-data-source{min-width:0;display:grid;gap:5px;padding:8px 10px;border:1px solid var(--line-soft);border-radius:6px;background:var(--row)}
+.telemt-data-source-heading{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.telemt-source-state{font-size:10px;font-weight:800}
+.telemt-source-state.fresh{color:var(--green)}.telemt-source-state.partial,.telemt-source-state.stale{color:var(--yellow)}.telemt-source-state.unavailable{color:var(--red)}
+.telemt-data-source small{color:var(--muted);font-size:10px}
+.client-limit-note{grid-column:1/-1;margin:8px 10px;padding:8px 10px;border:1px solid var(--line-soft);border-radius:6px;color:var(--muted);font-size:11px;line-height:1.45}
+.bot-cleanup-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.bot-cleanup-note{flex-basis:100%;color:var(--muted);font-size:10px;line-height:1.4}
+@media(max-width:620px){.service-control{width:100%}.service-control .top-service{flex:1 1 180px;max-width:none}}
+</style>
 </head>
 <body>
 <div id="root"></div>
@@ -1336,7 +1358,9 @@ async function api(path,opts={}){const res=await fetch(path,{headers:{'Content-T
 function esc(v){return String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]))}
 function post(path,data){if(path==='/api/settings/proxy'&&data){const form=document.getElementById('proxyForm');if(form?.elements.panelDomain)data.panelDomain=form.elements.panelDomain.value;if(form?.elements.connectDomain)data.connectDomain=form.elements.connectDomain.value;if(form?.elements.connectPublicUrl)data.connectPublicUrl=form.elements.connectPublicUrl.value}return api(path,{method:'POST',body:JSON.stringify(data||{})})}
 function sleep(ms){return new Promise(resolve=>setTimeout(resolve,ms))}
-function statCard(label,value,cls='',key=''){const valueAttr=key?` data-live-stat="${esc(key)}"`:'';return `<section class="metric-card"><div class="metric-card-content"><div class="metric-label">${esc(label)}</div><div class="metric-value ${cls}"${valueAttr}>${value}</div></div></section>`}
+function statCard(label,value,cls='',key='',title=''){const valueAttr=key?' data-live-stat="'+esc(key)+'"':'';const titleAttr=title?' title="'+esc(title)+'"':'';return '<section class="metric-card"'+titleAttr+'><div class="metric-card-content"><div class="metric-label">'+esc(label)+'</div><div class="metric-value '+cls+'"'+valueAttr+'>'+value+'</div></div></section>'}
+
+
 let noticeTimer=null;function notify(msg,cls='good'){const el=document.getElementById('notice');if(!el)return;clearTimeout(noticeTimer);el.className=`notice ${cls} show`;el.innerHTML=esc(msg);noticeTimer=setTimeout(()=>{el.classList.remove('show')},2800)}
 function setButtonLoading(btn,on){if(!btn)return;if(on){if(!btn.dataset.label)btn.dataset.label=btn.innerHTML;btn.disabled=true;btn.classList.add('loading');btn.setAttribute('aria-busy','true');btn.innerHTML='<span class="btn-spinner" aria-hidden="true"></span>'}else{btn.disabled=false;btn.classList.remove('loading');btn.removeAttribute('aria-busy');btn.innerHTML=btn.dataset.label||'Сохранить';delete btn.dataset.label}}
 function nextUiPaint(){return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))}
@@ -1358,7 +1382,20 @@ function updatePageIdentity(){const name=String(state.brandName||'MTProto Proxy'
 function updateBrand(name,logoUrl){if(name)state.brandName=name;if(logoUrl!==undefined)state.brandLogoUrl=logoUrl||'';updatePageIdentity();const el=document.getElementById('brandName');if(el)el.textContent=state.brandName||'MTProto Proxy';const footerName=document.getElementById('panelFooterBrand');if(footerName)footerName.textContent=state.brandName||'MTProto Proxy';const mark=document.getElementById('brandLogo');if(mark)mark.innerHTML=logoMark()}
 function topDomainFrom(data={}){return String(data.domain||state.settings?.domain||state.stats?.domain||state.connectUrl||'').replace(/^https?:\/\//,'').replace(/\/connect.*$/,'')||'—'}
 function headerProxyList(){return ((state.stats&&state.stats.proxies)||(state.settings&&state.settings.users)||[]).filter(p=>p&&p.username)}
-function telegramPingHtml(source,running){if(!running)return '';const raw=source.telegramPingMs!==undefined?source.telegramPingMs:state.stats?.telegramPingMs;if(raw===null||raw===undefined||raw==='')return `<span class="top-service-ping na" title="${esc(panelText('Задержка не измерена'))}">${panelText('Задержка')} —</span>`;const ms=Math.max(0,Math.round(Number(raw)));if(!Number.isFinite(ms))return `<span class="top-service-ping na" title="${esc(panelText('Задержка не измерена'))}">${panelText('Задержка')} —</span>`;const tone=ms<70?'good':(ms<=110?'warn':'bad');return `<span class="top-service-ping ${tone}">${panelText('Задержка')} ${ms} ${panelText('мс')}</span>`}
+function telegramPingHtml(source,running){
+if(!running)return '';
+const raw=source.telegramPingMs!==undefined?source.telegramPingMs:state.stats?.telegramPingMs;
+const checked=Number(source.telegramPingCheckedAt||state.stats?.telegramPingCheckedAt||0);
+const checkedText=checked?new Date(checked*1000).toLocaleString():'';
+const hint='TCP-проверка api.telegram.org:443 с сервера панели. Это не задержка клиента до MTProto-прокси.'+(checkedText?' Проверено: '+checkedText: '');
+if(raw===null||raw===undefined||raw==='')return '<span class="top-service-ping na" title="'+esc(hint)+'">API TCP —</span>';
+const ms=Math.max(0,Math.round(Number(raw)));
+if(!Number.isFinite(ms))return '<span class="top-service-ping na" title="'+esc(hint)+'">API TCP —</span>';
+const tone=ms<70?'good':(ms<=110?'warn':'bad');
+return '<span class="top-service-ping '+tone+'" title="'+esc(hint)+'">API TCP '+ms+' мс</span>';
+}
+
+
 function updateTopService(data=null){
 const source=data||state.stats||state.settings||(state.bootstrapRunning===null?{}:{running:state.bootstrapRunning});
 const top=document.getElementById('topService'),toggle=document.getElementById('topServiceToggle');
@@ -1526,7 +1563,15 @@ function clientSearchIcon(extra=''){return `<span class="client-search-icon ${ex
 function clientFilterIcon(extra='',attrs=''){return `<svg class="client-filter-icon ${extra}" ${attrs} viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6.4 7.3v5.2l-3.2 1.7v-6.9L4 5z"/></svg>`}
 function clientResizeHandle(index,columnScope='clients'){return `<span class="client-col-resize" data-client-col-resize="${index}" data-client-col-scope="${esc(columnScope)}" role="separator" aria-orientation="vertical" title="Изменить ширину колонки"></span>`}
 function clientHeadCell(index,content,cls='',key='',columnScope='clients'){return `<div class="client-head-cell ${cls}" data-client-col="${index}" data-client-col-key="${esc(key)}" data-client-col-drag="${esc(key)}" data-client-col-scope="${esc(columnScope)}" draggable="true">${content}${clientResizeHandle(index,columnScope)}</div>`}
-function clientSortHead(mode,label,iconClass,index,search=false,key=mode,cls='regular',columnScope='clients'){const g=clientGroupControl(cls);const active=g.sortMode===mode;return clientHeadCell(index,`<button class="client-head-sort ${active?'active':''}" data-client-sort-mode="${mode}" data-client-group-cls="${esc(cls)}" type="button" title="${esc(active?clientSortLabel(cls):'Сортировать: '+label)}" aria-label="${esc(active?clientSortLabel(cls):'Сортировать: '+label)}">${search?clientSearchIcon(`clickable ${String(g.filters[key]||'').trim()?'filtered':''}`):`<span class="client-head-spacer"></span>`}<span class="client-head-title">${label}</span>${clientSortArrow(mode,cls)}</button>`,`${key}-head`,key,columnScope)}
+function clientSortHead(mode,label,iconClass,index,search=false,key=mode,cls='regular',columnScope='clients'){
+const g=clientGroupControl(cls),active=g.sortMode===mode;
+const hint=mode==='dayTraffic'?'С начала календарных суток по часовому поясу сервера; не последние 24 часа.':mode==='totalTraffic'?'С момента начала сбора статистики панелью.':mode==='totalSeconds'?'Сумма времени, учтённого по сессиям Telemt.':'';
+const sortText=active?clientSortLabel(cls):'Сортировать: '+label;
+const title=hint?sortText+'. '+hint:sortText;
+const icon=search?clientSearchIcon('clickable '+(String(g.filters[key]||'').trim()?'filtered':'')):'<span class="client-head-spacer"></span>';
+const markup='<button class="client-head-sort '+(active?'active':'')+'" data-client-sort-mode="'+mode+'" data-client-group-cls="'+esc(cls)+'" type="button" title="'+esc(title)+'" aria-label="'+esc(title)+'">'+icon+'<span class="client-head-title">'+label+'</span>'+clientSortArrow(mode,cls)+'</button>';
+return clientHeadCell(index,markup,key+'-head',key,columnScope);
+}
 function clientTextFilterHead(field,label,index,cls='regular',columnScope='clients'){return clientSortHead(field,label,'',index,false,field,cls,columnScope)}
 function clientStatusFilterHead(index,cls='regular',columnScope='clients'){return clientSortHead('activeSince','Статус','',index,false,'activeSince',cls,columnScope)}
 function clientColumnHead(key,index,cls='regular',columnScope='clients'){const map={ip:()=>clientTextFilterHead('ip','IP-адрес',index,cls,columnScope),country:()=>clientTextFilterHead('country','Страна',index,cls,columnScope),region:()=>clientTextFilterHead('region','Регион',index,cls,columnScope),city:()=>clientTextFilterHead('city','Город',index,cls,columnScope),provider:()=>clientTextFilterHead('provider','ПРОВАЙДЕР',index,cls,columnScope),activeSince:()=>clientStatusFilterHead(index,cls,columnScope),dayTraffic:()=>clientSortHead('dayTraffic','Трафик за сутки','traffic',index,false,'dayTraffic',cls,columnScope),totalTraffic:()=>clientSortHead('totalTraffic','Сумма трафика','traffic',index,false,'totalTraffic',cls,columnScope),totalSeconds:()=>clientSortHead('totalSeconds','Сумма времени','time',index,false,'totalSeconds',cls,columnScope),actions:()=>clientHeadCell(index,'<span class="client-head-title">Управление</span>','actions-head','actions',columnScope)};return (map[key]||map.ip)()}
@@ -1628,7 +1673,7 @@ function statsProxySignature(s){return (s&&s.proxies||[]).map(p=>[p.username,p.e
 function usersNeedFullRender(prev,next){if(!prev)return true;if(statsProxySignature(prev)!==statsProxySignature(next))return true;return statsClientSignature(prev)!==statsClientSignature(next)}
 function updateStatsLiveDom(s){if(!s)return;updateTopService(s);updateLiveStat('service',s.running?'Активен':'Остановлен',s.running?'good':'bad');updateLiveStat('active',s.active||0,'good');updateLiveStat('max',s.max||0,'warn');updateLiveStat('trafficTotal',s.trafficTotalHuman||'0B');updateLiveStat('trafficMonth',s.trafficMonthHuman||'0B');updateLiveStat('trafficWeek',s.trafficWeekHuman||'0B');updateLiveStat('trafficDay',s.trafficDayHuman||'0B','good');document.querySelectorAll('[data-live-stat=\"uptime\"]').forEach(el=>{el.dataset.liveDuration=String(Number(s.uptimeSeconds||0));el.dataset.liveSince=String(Math.floor(Date.now()/1000));el.dataset.liveOnline=s.running?'1':'0';});if(state.versionInfo&&state.versionInfo.telemt)state.versionInfo.telemt.running=!!s.running;(s.proxies||[]).forEach(p=>{updateLiveProxy(p.username,'tabMeta',`${p.online||0} онлайн`);updateLiveProxy(p.username,'online',p.online||0);updateLiveProxy(p.username,'dayTraffic',p.dayTrafficHuman||'0B');(p.clients||[]).forEach(c=>{const key=`${p.username}|${c.ip}`;updateLiveClient(key,'totalTraffic',c.totalTrafficHuman||'0B');updateLiveClient(key,'monthTraffic',c.monthTrafficHuman||'0B');updateLiveClient(key,'weekTraffic',c.weekTrafficHuman||'0B');updateLiveClient(key,'dayTraffic',c.dayTrafficHuman||'0B');document.querySelectorAll('[data-client-row]').forEach(row=>{if(row.dataset.clientRow===key&&!row.classList.contains('blocked')){row.classList.toggle('online',!!c.online);row.classList.toggle('offline',!c.online)}});document.querySelectorAll('[data-live-seen]').forEach(el=>{if(el.dataset.liveClient===key){el.dataset.liveSeen=String(Number(c.lastSeen||0));el.dataset.liveSeenOnline=c.online?'1':'0';el.classList.toggle('online',!!c.online);liveSetText(el,relativeSeen(c.lastSeen,c.online))}})})})}
 const updateStatsLiveDomBase=updateStatsLiveDom;updateStatsLiveDom=function(s){updateStatsLiveDomBase(s);if(!s)return;updateLiveStat('connectProfileName',s.connectProfileName||panelText('Стандарт'));updateLiveStat('connectProfileRemaining',profileRemainingText(s));updateLiveStat('connectProfileUniqueVisitors',panelNumber(s.connectProfileUniqueVisitors));updateLiveStat('connectProfileViews',panelNumber(s.connectProfileViews));updateLiveStat('connectGlobalPeriod',marketingPeriodText(s));updateLiveStat('connectUniqueVisitors',panelNumber(s.connectUniqueVisitors));updateLiveStat('connectTotalViews',panelNumber(s.connectTotalViews))};
-function accessStructureSignature(access){const signatureRows=items=>(items||[]).map(item=>[item.proxy||'',item.ip||item.entry||'',item.favorite?'1':'0',item.blocked?'1':'0',item.allowed?'1':'0',item.geo||'',item.provider||'',item.note||''].join('|')).sort();return JSON.stringify({history:signatureRows(access?.history),blocked:signatureRows(access?.blockedEntries),allowed:signatureRows(access?.allowedEntries)})}
+function accessStructureSignature(access){const signatureRows=items=>(items||[]).map(item=>[item.proxy||'',item.ip||item.entry||'',item.favorite?'1':'0',item.blocked?'1':'0',item.allowed?'1':'0',item.geo||'',item.provider||'',item.note||''].join('|')).sort();return JSON.stringify({historyTotal:access?.historyTotal,favoriteHistoryTotal:access?.favoriteHistoryTotal,botCleanupCandidateCount:access?.botCleanupCandidateCount,history:signatureRows(access?.history),blocked:signatureRows(access?.blockedEntries),allowed:signatureRows(access?.allowedEntries)})}
 function updateAccessLiveDom(s,access){
 if(!access)return;
 const online=Number.isFinite(Number(access.online))?Number(access.online):(s?.proxies||[]).reduce((total,proxy)=>total+Number(proxy.online||0),0);
@@ -1750,12 +1795,20 @@ const favoritesRaw=rawClients.filter(c=>c.favorite);
 const regularRaw=rawClients.filter(c=>!c.favorite);
 const favorites=sortedClients(filteredClients(favoritesRaw,'favorite'),'favorite');
 const regular=sortedClients(filteredClients(regularRaw,'regular'),'regular');
-if(!rawClients.length)return `<div class="client-groups" style="${esc(clientGridStyle())}">${clientGroup('Пользователи',[], 'regular', proxy,'Подключений по этому прокси пока нет',{total:0,online:0})}</div>`;
-const favEmpty=favoritesRaw.length?'Нет избранных пользователей с выбранными фильтрами':'Избранных пользователей пока нет';
-const regEmpty=regularRaw.length?'Нет пользователей с выбранными фильтрами':'Пользователей пока нет';
-const favoriteGroup=favoritesRaw.length?clientGroup('Избранные',favorites,'favorite',proxy,favEmpty,{total:favoritesRaw.length,online:favoritesRaw.filter(c=>c.online).length}):'';
-return `<div class="client-groups" style="${esc(clientGridStyle())}">${favoriteGroup+clientGroup('Пользователи',regular,'regular',proxy,regEmpty,{total:regularRaw.length,online:regularRaw.filter(c=>c.online).length})}</div>`;
+const total=Number(proxy.clientCount??rawClients.length);
+const favoriteTotal=Number(proxy.favoriteClientCount??favoritesRaw.length);
+const regularTotal=Number(proxy.regularClientCount??Math.max(0,total-favoriteTotal));
+const favoriteOnline=Number(proxy.favoriteOnlineCount??favoritesRaw.filter(c=>c.online).length);
+const regularOnline=Number(proxy.regularOnlineCount??regularRaw.filter(c=>c.online).length);
+const limitNote=total>rawClients.length?'<div class="client-limit-note" role="note">Показаны '+rawClients.length+' из '+total+' записей. В «Доступах» доступна история подключений (до 400 последних записей).</div>':'';
+if(!rawClients.length)return '<div class="client-groups" style="'+esc(clientGridStyle())+'">'+clientGroup('Пользователи',[], 'regular', proxy,total?'Список ограничен. Откройте «Доступы» для истории подключений':'Подключений по этому прокси пока нет',{total,online:Number(proxy.online||0)})+limitNote+'</div>';
+const favEmpty=favoritesRaw.length?'Нет избранных пользователей с выбранными фильтрами':(favoriteTotal?'Избранные записи есть за пределами отображаемого списка':'Избранных пользователей пока нет');
+const regEmpty=regularRaw.length?'Нет пользователей с выбранными фильтрами':(regularTotal?'Записи есть за пределами отображаемого списка':'Пользователей пока нет');
+const favoriteGroup=favoriteTotal?clientGroup('Избранные',favorites,'favorite',proxy,favEmpty,{total:favoriteTotal,online:favoriteOnline}):'';
+return '<div class="client-groups" style="'+esc(clientGridStyle())+'">'+favoriteGroup+clientGroup('Пользователи',regular,'regular',proxy,regEmpty,{total:regularTotal,online:regularOnline})+limitNote+'</div>';
 }
+
+
 function activeStatsProxy(){return ((state.stats&&state.stats.proxies)||[]).find(proxy=>proxy.username===state.activeStatsProxy)||null}
 async function refreshUsersAfterProxyAction(preferred='',generation=null){
 const s=applyPendingProxyStates(await api(`/api/stats?fresh=1&_=${Date.now()}`));if(generation!==null&&generation!==state.proxyMutationGeneration)return null;state.stats=s;state.connectUrl=s.connectUrl||state.connectUrl;const proxies=s.proxies||[];
@@ -1786,11 +1839,11 @@ const controlTitle=active.enabled?'Остановить сервер':'Запу�
 const primaryTitle=active.primary?'Основной сервер':'Назначить основным';
 const deleteTitle=proxies.length<=1?'Нельзя удалить последний прокси':'Удалить прокси';
 const activeClients=active.clients||[];
-const blockedClients=activeClients.filter(c=>c.blocked).length;
+const blockedClients=Number(active.blockedCount??activeClients.filter(c=>c.blocked).length);const clientCount=Number(active.clientCount??activeClients.length);
 const accessMode=active.accessMode==='allow'?'allow':'block';
 const accessSwitch=`<div class="proxy-access-mode ${active._accessPending?'pending':''}" role="radiogroup" aria-label="Доступ к прокси"><button class="${accessMode==='block'?'active':''}" data-proxy-access-mode="block" data-proxy="${esc(active.username)}" type="button" role="radio" aria-checked="${accessMode==='block'?'true':'false'}" ${active._accessPending?'disabled':''}>Для всех</button><button class="${accessMode==='allow'?'active':''}" data-proxy-access-mode="allow" data-proxy="${esc(active.username)}" type="button" role="radio" aria-checked="${accessMode==='allow'?'true':'false'}" ${active._accessPending?'disabled':''}>Для разрешённых</button></div>`;
 const tabs=proxies.map(p=>`<button class="stats-tab ${p.primary?'primary':''} ${p.enabled?'enabled':'disabled'} ${p._pendingMutations?'pending':''} ${p.username===active.username?'active':''}" data-stat-proxy-tab="${esc(p.username)}" type="button" title="${esc(p.note||p.username)}"><span class="stats-tab-name">${esc(p.username)}</span><span class="stats-tab-meta" data-live-proxy="${esc(p.username)}" data-live-proxy-field="tabMeta">${esc(p.online||0)} онлайн</span></button>`).join('');
-return `<div class="stats-tabs" role="tablist">${tabs}${addTab}</div><section class="stats-proxy-panel ${active.primary?'primary':''} ${active.enabled?'enabled':'disabled'} ${active._pendingMutations?'pending':''}"><div class="stats-proxy-summary selected"><div><div class="stats-proxy-note">${esc(active.note||'Без комментария')}</div></div><div><div class="stats-proxy-label">Всего</div><div class="stats-proxy-num">${esc(activeClients.length)}</div></div><div><div class="stats-proxy-label">Онлайн</div><div class="stats-proxy-num ${active.online?'good':''}" data-live-proxy="${esc(active.username)}" data-live-proxy-field="online">${esc(active.online||0)}</div></div><div><div class="stats-proxy-label">Заблокировано</div><div class="stats-proxy-num ${blockedClients?'bad':''}">${esc(blockedClients)}</div></div><div><div class="stats-proxy-label">Трафик за сутки</div><div class="stats-proxy-num" data-live-proxy="${esc(active.username)}" data-live-proxy-field="dayTraffic">${esc(active.dayTrafficHuman||'0B')}</div></div><div><div class="stats-proxy-label">Аптайм</div><div class="stats-proxy-num" ${liveAttrs(active.uptimeSeconds,true,'uptime')}>${esc(active.uptime||'—')}</div></div><div class="stats-panel-actions">${accessSwitch}${link?`<button class="icon-action link" data-stat-copy data-copy="${esc(link)}" type="button" title="Скопировать адрес подключения" aria-label="Скопировать адрес подключения">${iconSvg('link')}</button>`:`<button class="icon-action link" type="button" title="Ссылка формируется" aria-label="Ссылка формируется" disabled>${iconSvg('link')}</button>`}<button class="icon-action edit" data-stat-edit="${esc(active.username)}" type="button" title="Редактировать прокси" aria-label="Редактировать прокси">${iconSvg('edit')}</button><button class="icon-action star ${active.primary?'filled':''}" ${active.primary?'disabled':`data-stat-primary="${esc(active.username)}"`} type="button" title="${primaryTitle}" aria-label="${primaryTitle}">${iconSvg('star',active.primary)}</button><button class="icon-action ${active.enabled?'stop':'play'}" data-stat-toggle="${esc(active.username)}" data-enabled="${active.enabled?'1':'0'}" type="button" title="${controlTitle}" aria-label="${controlTitle}">${iconSvg(active.enabled?'stop':'play',true)}</button><button class="icon-action refresh" data-stat-regenerate="${esc(active.username)}" type="button" title="Обновить секрет" aria-label="Обновить секрет">${iconSvg('refresh')}</button><button class="icon-action trash" data-stat-delete="${esc(active.username)}" type="button" title="${deleteTitle}" aria-label="${deleteTitle}" ${proxies.length<=1?'disabled':''}>${iconSvg('trash')}</button></div></div><div class="stats-clients">${statsClientRows(active)}</div></section>`;
+return `<div class="stats-tabs" role="tablist">${tabs}${addTab}</div><section class="stats-proxy-panel ${active.primary?'primary':''} ${active.enabled?'enabled':'disabled'} ${active._pendingMutations?'pending':''}"><div class="stats-proxy-summary selected"><div><div class="stats-proxy-note">${esc(active.note||'Без комментария')}</div></div><div><div class="stats-proxy-label">Всего</div><div class="stats-proxy-num">${esc(clientCount)}</div></div><div><div class="stats-proxy-label">Онлайн</div><div class="stats-proxy-num ${active.online?'good':''}" data-live-proxy="${esc(active.username)}" data-live-proxy-field="online">${esc(active.online||0)}</div></div><div><div class="stats-proxy-label">Заблокировано</div><div class="stats-proxy-num ${blockedClients?'bad':''}">${esc(blockedClients)}</div></div><div><div class="stats-proxy-label">Трафик за сутки</div><div class="stats-proxy-num" data-live-proxy="${esc(active.username)}" data-live-proxy-field="dayTraffic">${esc(active.dayTrafficHuman||'0B')}</div></div><div><div class="stats-proxy-label">Аптайм</div><div class="stats-proxy-num" ${liveAttrs(active.uptimeSeconds,true,'uptime')}>${esc(active.uptime||'—')}</div></div><div class="stats-panel-actions">${accessSwitch}${link?`<button class="icon-action link" data-stat-copy data-copy="${esc(link)}" type="button" title="Скопировать адрес подключения" aria-label="Скопировать адрес подключения">${iconSvg('link')}</button>`:`<button class="icon-action link" type="button" title="Ссылка формируется" aria-label="Ссылка формируется" disabled>${iconSvg('link')}</button>`}<button class="icon-action edit" data-stat-edit="${esc(active.username)}" type="button" title="Редактировать прокси" aria-label="Редактировать прокси">${iconSvg('edit')}</button><button class="icon-action star ${active.primary?'filled':''}" ${active.primary?'disabled':`data-stat-primary="${esc(active.username)}"`} type="button" title="${primaryTitle}" aria-label="${primaryTitle}">${iconSvg('star',active.primary)}</button><button class="icon-action ${active.enabled?'stop':'play'}" data-stat-toggle="${esc(active.username)}" data-enabled="${active.enabled?'1':'0'}" type="button" title="${controlTitle}" aria-label="${controlTitle}">${iconSvg(active.enabled?'stop':'play',true)}</button><button class="icon-action refresh" data-stat-regenerate="${esc(active.username)}" type="button" title="Обновить секрет" aria-label="Обновить секрет">${iconSvg('refresh')}</button><button class="icon-action trash" data-stat-delete="${esc(active.username)}" type="button" title="${deleteTitle}" aria-label="${deleteTitle}" ${proxies.length<=1?'disabled':''}>${iconSvg('trash')}</button></div></div><div class="stats-clients">${statsClientRows(active)}</div></section>`;
 }
 function reloadUsersView(show=false,force=false){if(state.tab==='users'){if(!force&&renderUsersFromState())return Promise.resolve();return loadUsers(show)}return loadStats(show)}
 function bindStatsEvents(){
@@ -1829,31 +1882,32 @@ function groupStatusChips(proxies){if(!proxies||!proxies.length)return '';return
 function statsDashboardHtml(s,access){
 const proxies=s.proxies||[];
 const clients=uniqueStatsClients(proxies);
-const today=localDayStartSec(0);
-const week=localDayStartSec(-6);
-const month=localDayStartSec(-29);
-const onlineToday=clients.filter(c=>c.online||Number(c.lastSeen||0)>=today).length;
-const onlineWeek=clients.filter(c=>c.online||Number(c.lastSeen||0)>=week).length;
-const onlineMonth=clients.filter(c=>c.online||Number(c.lastSeen||0)>=month).length;
-const favorites=clients.filter(c=>c.favorite).length;
-const blocked=access?Number(access.blocked||0):clients.filter(c=>c.blocked).length;
+const today=localDayStartSec(0),week=localDayStartSec(-6),month=localDayStartSec(-29);
+const onlineToday=Number(s.uniqueOnlineToday??clients.filter(c=>c.online||Number(c.lastSeen||0)>=today).length);
+const onlineWeek=Number(s.uniqueOnlineWeek??clients.filter(c=>c.online||Number(c.lastSeen||0)>=week).length);
+const onlineMonth=Number(s.uniqueOnlineMonth??clients.filter(c=>c.online||Number(c.lastSeen||0)>=month).length);
+const favorites=Number(s.favoriteClientIps??clients.filter(c=>c.favorite).length);
+const blocked=Number(access?access.blocked:(s.blockedClientIps??clients.filter(c=>c.blocked).length));
 const allowed=access?Number(access.allowed||0):0;
-const enabled=proxies.filter(p=>p.enabled).length;
-const disabled=proxies.length-enabled;
-const onlineGroups=proxies.filter(p=>(p.clients||[]).some(c=>c.online)).length;
-const runningCls=s.running?'good':'bad';
-return `<section class="stats-console"><div class="stats-command-grid"><div><span>Онлайн</span><strong data-live-stat="active">${esc(s.active||0)}</strong></div><div><span>Трафик за сутки</span><strong data-live-stat="trafficDay">${esc(s.trafficDayHuman||'0B')}</strong></div><div><span>Прокси включено</span><strong>${esc(enabled)} / ${esc(proxies.length)}</strong></div><div><span>Аптайм</span><strong data-live-stat="uptime" data-live-duration="${Number(s.uptimeSeconds||0)}" data-live-since="${Math.floor(Date.now()/1000)}" data-live-online="${s.running?'1':'0'}" data-live-mode="uptime">${esc(s.uptime||'—')}</strong></div></div></section><div class="stats-mosaic">`+[
+const enabled=proxies.filter(p=>p.enabled).length,disabled=proxies.length-enabled;
+const onlineGroups=proxies.filter(p=>Number(p.online||0)>0).length;
+const dayHint='С начала календарных суток по часовому поясу сервера; это не последние 24 часа.';
+const trafficWeekHint='С начала календарной недели по часовому поясу сервера.';
+const trafficMonthHint='С начала календарного месяца по часовому поясу сервера.';
+const onlineWeekHint='За последние 7 календарных дней по часовому поясу сервера.';
+const onlineMonthHint='За последние 30 календарных дней по часовому поясу сервера.';
+return '<section class="stats-console"><div class="stats-command-grid"><div><span>Онлайн</span><strong data-live-stat="active">'+esc(s.active||0)+'</strong></div><div><span title="'+dayHint+'">Трафик за сутки</span><strong data-live-stat="trafficDay">'+esc(s.trafficDayHuman||'0B')+'</strong></div><div><span>Прокси включено</span><strong>'+esc(enabled)+' / '+esc(proxies.length)+'</strong></div><div><span>Аптайм</span><strong data-live-stat="uptime" data-live-duration="'+Number(s.uptimeSeconds||0)+'" data-live-since="'+Math.floor(Date.now()/1000)+'" data-live-online="'+(s.running?'1':'0')+'" data-live-mode="uptime">'+esc(s.uptime||'—')+'</strong></div></div></section><div class="stats-mosaic">'+[
 statsLane('Трафик',[
-statCard('За сутки',esc(s.trafficDayHuman||'0B'),'good','trafficDay'),
-statCard('За неделю',esc(s.trafficWeekHuman||'0B'),'','trafficWeek'),
-statCard('За месяц',esc(s.trafficMonthHuman||'0B'),'','trafficMonth'),
-statCard('Всего',esc(s.trafficTotalHuman||'0B'),'','trafficTotal')
+statCard('За сутки',esc(s.trafficDayHuman||'0B'),'good','trafficDay',dayHint),
+statCard('За неделю',esc(s.trafficWeekHuman||'0B'),'','trafficWeek',trafficWeekHint),
+statCard('За месяц',esc(s.trafficMonthHuman||'0B'),'','trafficMonth',trafficMonthHint),
+statCard('Всего',esc(s.trafficTotalHuman||'0B'),'','trafficTotal','С момента начала сбора статистики панелью.')
 ],'traffic-lane'),
 statsLane('Онлайн',[
-statCard('В сети сейчас',esc(s.active||0),'good','active'),
-statCard('Сегодня',esc(onlineToday)),
-statCard('За неделю',esc(onlineWeek),'warn'),
-statCard('За месяц',esc(onlineMonth))
+statCard('В сети сейчас',esc(s.active||0),'good','active','Количество уникальных IP онлайн.'),
+statCard('Сегодня',esc(onlineToday),'','',dayHint),
+statCard('За неделю',esc(onlineWeek),'warn','',onlineWeekHint),
+statCard('За месяц',esc(onlineMonth),'','',onlineMonthHint)
 ],'online-lane'),
 statsLane('Прокси',[
 statCard('Всего прокси',esc(proxies.length)),
@@ -1862,18 +1916,28 @@ statCard('Выключено',esc(disabled),disabled?'bad':''),
 statCard('Сейчас с онлайн',esc(onlineGroups),onlineGroups?'good':'')
 ],'groups-lane'),
 statsLane('Пользователи',[
-statCard('Всего IP',esc(clients.length)),
-statCard('Избранных',esc(favorites),'warn'),
-statCard('Заблокировано',esc(blocked),'bad'),
+statCard('Всего уникальных IP',esc(s.uniqueClientIps??clients.length)),
+statCard('Избранных IP',esc(favorites),'warn'),
+statCard('Правил блокировки',esc(blocked),'bad'),
 statCard('Разрешено',esc(allowed),'good')
 ],'users-lane')
 ].join('')+'</div>'+statsAdvertisingHtml(s);
 }
+
+
 async function loadStats(showLoading){
 const c=document.getElementById('content');if(showLoading)c.innerHTML=statsLoadingHtml();
-try{const [statsResult,accessResult]=await Promise.allSettled([api('/api/stats?fresh=1'),api('/api/access')]);if(statsResult.status==='rejected')throw statsResult.reason;state.stats=applyPendingProxyStates(statsResult.value);state.access=accessResult.status==='fulfilled'?accessResult.value:null;renderStatsFromState()}catch(err){if(err.status===401)return authView(false);c.innerHTML=`<div class="empty bad">${esc(err.message)}</div>`}}
+try{
+const statsResponse=await api('/api/stats?fresh=1');
+state.stats=applyPendingProxyStates(statsResponse);
+try{state.access=await api('/api/access')}catch(e){state.access=null}
+renderStatsFromState()
+}catch(err){if(err.status===401)return authView(false);c.innerHTML='<div class="empty bad">'+esc(err.message)+'</div>'}
+}
+
+
 const TELEMT_STATUS_COPY={
- title:'Данные Telemt',fresh:'Источники отвечают.',partial:'Один источник недоступен; онлайн или трафик могут отображаться не полностью.',stale:'Нет свежих ответов; онлайн может быть неполным, а трафик — устаревшим.',unavailable:'Нет связи с Telemt; текущие значения онлайн не подтверждены.',checking:'Проверяем доступность источников Telemt.',details:'Подробности источников',users:'Пользователи',metrics:'Метрики трафика',ok:'доступен',down:'недоступен',staleSource:'сбой; данные могли устареть',checkingSource:'проверяется',last:'Последний успех',never:'успешных запросов пока не было'
+ title:'Данные Telemt',fresh:'Источники отвечают.',partial:'Один источник недоступен; онлайн или трафик могут отображаться не полностью.',stale:'Нет свежих ответов; онлайн может быть неполным, а трафик — устаревшим.',unavailable:'Нет связи с Telemt; текущие значения онлайн не подтверждены.',checking:'Проверяем доступность источников Telemt.',details:'Подробности источников',users:'Пользователи',metrics:'Метрики трафика',ok:'Доступен',down:'Недоступен',staleSource:'Сбой; данные могли устареть',checkingSource:'Проверяется',last:'Последний успех',never:'Успешных запросов пока не было'
 };
 function telemtDataStatusBanner(stats){
 const data=stats?.telemtDataStatus;if(!data||!data.sources)return '';
@@ -1881,12 +1945,15 @@ const overall=['fresh','partial','stale','unavailable','checking'].includes(data
 const sourceHtml=[['users',TELEMT_STATUS_COPY.users],['metrics',TELEMT_STATUS_COPY.metrics]].map(([key,label])=>{
 const source=data.sources[key]||{},status=['fresh','partial','stale','unavailable','checking'].includes(source.state)?source.state:'unavailable';
 const stateText=status==='fresh'?TELEMT_STATUS_COPY.ok:status==='stale'?TELEMT_STATUS_COPY.staleSource:status==='checking'?TELEMT_STATUS_COPY.checkingSource:TELEMT_STATUS_COPY.down;
-const stamp=Number(source.lastSuccessAt||0),when=stamp?`${TELEMT_STATUS_COPY.last}: ${new Date(stamp*1000).toLocaleString()}`:TELEMT_STATUS_COPY.never;
-return `<span class="telemt-data-source"><b>${label}:</b> <span>${stateText}</span> · <span>${esc(when)}</span></span>`;
+const stamp=Number(source.lastSuccessAt||0),absolute=stamp?new Date(stamp*1000).toLocaleString():'';
+const when=stamp?TELEMT_STATUS_COPY.last+': '+relativeSeen(stamp,false):TELEMT_STATUS_COPY.never;
+return '<div class="telemt-data-source"><div class="telemt-data-source-heading"><b>'+label+'</b><strong class="telemt-source-state '+status+'">'+stateText+'</strong></div><small'+(absolute?' title="'+esc(absolute)+'"':'')+'>'+esc(when)+'</small></div>';
 }).join('');
 const detailsOpen=overall==='fresh'?'':' open';
-return `<aside class="telemt-data-status ${overall}" role="status" aria-live="polite"><strong class="telemt-data-title">${TELEMT_STATUS_COPY.title}</strong><span class="telemt-data-summary">${TELEMT_STATUS_COPY[overall]||TELEMT_STATUS_COPY.unavailable}</span><details class="telemt-data-details"${detailsOpen}><summary>${TELEMT_STATUS_COPY.details}</summary><div class="telemt-data-sources">${sourceHtml}</div></details></aside>`;
+return '<aside class="telemt-data-status '+overall+'" role="status" aria-live="polite"><div class="telemt-data-heading"><strong class="telemt-data-title">'+TELEMT_STATUS_COPY.title+'</strong><span class="telemt-data-summary">'+(TELEMT_STATUS_COPY[overall]||TELEMT_STATUS_COPY.unavailable)+'</span></div><details class="telemt-data-details"'+detailsOpen+'><summary>'+TELEMT_STATUS_COPY.details+'</summary><div class="telemt-data-sources">'+sourceHtml+'</div></details></aside>';
 }
+
+
 function renderStatsFromState(){const c=document.getElementById('content');const s=state.stats;if(!c||!s)return false;updateBrand(s.name,s.logoUrl);state.connectUrl=s.connectUrl||'';updateDomainButton();updateTopService(s);renderLoadedContent(c,`<section class="content-panel stats-page-panel">${telemtDataStatusBanner(s)}${statsDashboardHtml(s,state.access)}</section>`);tickLiveTimers();return true}
 async function loadUsers(showLoading){
 const c=document.getElementById('content');if(showLoading)c.innerHTML=contentPendingHtml();
@@ -1940,34 +2007,61 @@ const blockControl=item._ruleMode==='block'?`<button class="icon-action unblock 
 const cells={activeSince:`<div class="client-cell client-status-text ${online?'online':''}" data-live-client="${esc(clientKey)}" data-live-client-field="seen" data-live-seen="${esc(Number(item.lastSeen||0))}" data-live-seen-online="${online?'1':'0'}">${esc(relativeSeen(item.lastSeen,online))}</div>`,provider:`<div class="client-cell provider-value" title="${esc(item.provider||'—')}"><span>${esc(item.provider||'—')}</span></div>`,ip:`<div class="access-ip-cell"><strong>${esc(item.ip)}</strong>${item._note?`<span title="${esc(item._note)}">${esc(item._note)}</span>`:''}</div>`,proxy:`<div class="client-cell access-proxy-cell" title="${esc(item.proxyName||item.proxy||'Все прокси')}">${esc(item.proxyName||item.proxy||'Все прокси')}</div>`,country:`<div class="client-cell">${esc(geo.country)}</div>`,region:`<div class="client-cell">${esc(geo.region)}</div>`,city:`<div class="client-cell">${esc(geo.city)}</div>`,dayTraffic:`<div class="stats-proxy-num" data-live-client="${esc(clientKey)}" data-live-client-field="dayTraffic">${esc(item.dayTrafficHuman||'0B')}</div>`,totalTraffic:`<div class="stats-proxy-num" data-live-client="${esc(clientKey)}" data-live-client-field="totalTraffic">${esc(item.totalTrafficHuman||'0B')}</div>`,totalSeconds:`<div class="stats-proxy-num" data-live-client="${esc(clientKey)}" data-live-client-field="totalSeconds" ${liveAttrs(item.totalSeconds,online,'duration')}>${esc(fmtDurationLiveJs(item.totalSeconds))}</div>`,actions:`<div class="client-actions">${favoriteControl}${allowControl}${blockControl}${moreControl}</div>`};
 return `<article class="client-row access-client-row ${status} ${allowed?'allowed':''} ${favorite?'favorite':''}" data-access-client-row="${esc(clientKey)}" data-client-row="${esc(clientKey)}">${(state.accessClientColumnOrder||accessClientColumnKeys).map(key=>cells[key]||'').join('')}</article>`;
 }
-function botCleanupControls(a){const enabled=!!a.botCleanupEnabled,minutes=Math.max(1,Math.min(10,Number(a.botCleanupMinutes||5)));const options=Array.from({length:10},(_,index)=>{const value=index+1;return `<option value="${value}" ${value===minutes?'selected':''}>${value} мин.</option>`}).join('');return `<div class="bot-cleanup-controls"><label class="bot-cleanup-toggle" title="Удалять из истории подключения без трафика"><input id="botCleanupEnabled" type="checkbox" ${enabled?'checked':''}><span>Удаление ботов</span></label><label class="bot-cleanup-period ${enabled?'':'disabled'}"><span>Периодичность</span><select id="botCleanupMinutes" ${enabled?'':'disabled'}>${options}</select></label></div>`}
+function botCleanupControls(a){
+const enabled=!!a.botCleanupEnabled,minutes=Math.max(1,Math.min(10,Number(a.botCleanupMinutes||5)));
+const candidates=Math.max(0,Number(a.botCleanupCandidateCount||0));
+const options=Array.from({length:10},(_,index)=>{const value=index+1;return '<option value="'+value+'" '+(value===minutes?'selected':'')+'>'+value+' мин.</option>'}).join('');
+const note='Сейчас записей с нулевым трафиком: '+candidates+'. Если за выбранный период трафик не появится, эти записи и их дневная история будут удалены.';
+return '<div class="bot-cleanup-controls"><label class="bot-cleanup-toggle" title="'+note+'"><input id="botCleanupEnabled" type="checkbox" '+(enabled?'checked':'')+'><span>Удаление записей без трафика</span></label><label class="bot-cleanup-period '+(enabled?'':'disabled')+'"><span>Период ожидания</span><select id="botCleanupMinutes" '+(enabled?'':'disabled')+'>'+options+'</select></label><span class="bot-cleanup-note" role="note">'+note+'</span></div>';
+}
+
+
 function accessPanelCaption(subtitle,count){return `<div class="access-panel-caption"><span>${esc(subtitle)}</span><span class="counter">${esc(count)}</span></div>`}
 function accessProxyFilterHead(scope,index){return clientTextFilterHead('proxy','Прокси',index,scope,'access')}
 function accessSortControls(scope){return `${clientFilterToolbar(scope)}<div class="client-sortbar access-client-sortbar">${(state.accessClientColumnOrder||accessClientColumnKeys).map((key,index)=>key==='proxy'?accessProxyFilterHead(scope,index):clientColumnHead(key,index,scope,'access')).join('')}</div>`}
 function accessTableMarkup(items,scope,emptyText){const visible=sortedClients(filteredClients(items,scope),scope);const rows=visible.length?visible.map(accessHistoryRow).join(''):`<div class="client-empty">${esc(items.length?'Нет строк с выбранными фильтрами':emptyText)}</div>`;return `<div class="access-client-table"><div class="client-groups access-client-groups" style="${esc(accessClientGridStyle())}"><section class="client-group"><div class="client-group-inner">${accessSortControls(scope)}${rows}</div></section></div></div>`}
 function accessHistoryGroup(title,items,cls,scope,emptyText){const proxy={username:'access-history'};const key=clientGroupKey(proxy,cls);const collapsed=isClientGroupCollapsed(proxy,cls);const visible=sortedClients(filteredClients(items,scope),scope);const rows=visible.length?visible.map(accessHistoryRow).join(''):`<div class="client-empty">${esc(items.length?'Нет пользователей с выбранными фильтрами':emptyText)}</div>`;const online=items.filter(item=>item.online).length;return `<section class="client-group ${cls} ${collapsed?'collapsed':''}" data-client-group="${esc(key)}"><button class="client-group-title ${cls}" data-client-group-toggle="${esc(key)}" type="button" aria-expanded="${collapsed?'false':'true'}"><span class="client-group-indicator"></span><span>${esc(title)}</span><span class="client-group-meta" data-live-access-group="${esc(cls)}">Всего: ${esc(items.length)} · Онлайн: ${esc(online)}</span></button><div class="client-group-wrap ${collapsed?'':'open'}"><div class="client-group-inner">${accessSortControls(scope)}${rows}</div></div></section>`}
-function accessGroupedHistoryPanel(items,a){const enriched=accessTableItems(items);const favorites=enriched.filter(item=>item.favorite);const regular=enriched.filter(item=>!item.favorite);const favoriteGroup=favorites.length?accessHistoryGroup('Избранные',favorites,'favorite','accessHistoryFavorite','Избранных пользователей пока нет'):'';const regularGroup=accessHistoryGroup('Пользователи',regular,'regular','accessHistoryRegular','Пользователей пока нет');return `<div class="access-panel-caption history-tools"><span>Последние подключения и быстрые действия</span>${botCleanupControls(a)}</div><div class="access-client-table"><div class="client-groups access-client-groups access-history-groups" style="${esc(accessClientGridStyle())}">${favoriteGroup}${regularGroup}</div></div>`}
-function accessHistoryPanel(items,title,subtitle,emptyText){const enriched=accessTableItems(items);return `${accessPanelCaption(subtitle,enriched.length)}${accessTableMarkup(enriched,accessTableScope(),emptyText)}`}
+function accessGroupedHistoryPanel(items,a){
+const enriched=accessTableItems(items);
+const favorites=enriched.filter(item=>item.favorite);
+const regular=enriched.filter(item=>!item.favorite);
+const favoriteTotal=Number(a.favoriteHistoryTotal??favorites.length);
+const regularTotal=Math.max(0,Number(a.historyTotal??enriched.length)-favoriteTotal);
+const favoriteGroup=favoriteTotal?accessHistoryGroup('Избранные',favorites,'favorite','accessHistoryFavorite','Нет избранных записей в показанной выборке'):'';
+const regularGroup=accessHistoryGroup('Пользователи',regular,'regular','accessHistoryRegular',regularTotal?'Записей нет в показанной выборке':'Подключений пока нет');
+const total=Number(a.historyTotal??enriched.length),limit=Number(a.historyLimit||400);
+const capNote=total>enriched.length?'<div class="client-limit-note" role="note">Показаны '+enriched.length+' из '+total+' записей; в таблице отображаются последние '+limit+'.</div>':'';
+return '<div class="access-panel-caption history-tools"><span>История хранит отдельную запись для каждой пары «прокси — IP».</span>'+botCleanupControls(a)+'</div>'+capNote+'<div class="access-client-table"><div class="client-groups access-client-groups access-history-groups" style="'+esc(accessClientGridStyle())+'">'+favoriteGroup+regularGroup+'</div></div>';
+}
+
+
+function accessHistoryPanel(items,title,subtitle,emptyText,total=null){const enriched=accessTableItems(items),count=Number(total??enriched.length),limitNote=count>enriched.length?'<div class="client-limit-note" role="note">Показаны '+enriched.length+' из '+count+' записей.</div>':'';return accessPanelCaption(subtitle,count)+limitNote+accessTableMarkup(enriched,accessTableScope(),emptyText)}
 function accessRulesPanel(mode,entries){const blocked=mode==='block',proxies=(state.stats&&state.stats.proxies)||[],selected=proxies.find(proxy=>proxy.username===state.activeStatsProxy)||proxies.find(proxy=>proxy.primary)||proxies[0],proxyField=blocked?'':`<label class="field"><span class="field-label">Прокси</span><select class="input" name="proxy" required>${proxies.map(proxy=>`<option value="${esc(proxy.username)}" ${proxy===selected?'selected':''}>${esc(proxy.username)}</option>`).join('')}</select></label>`;const subtitle=blocked?'Эти IP и сети не могут подключаться ни к одному прокси':'Разрешение действует только для выбранного прокси';const enriched=accessTableItems(entries,mode);return `${accessPanelCaption(subtitle,enriched.length)}<form class="access-list-toolbar ${blocked?'':'with-proxy'}" id="accessListForm" data-access-list-mode="${mode}">${proxyField}<label class="field"><span class="field-label">IP или CIDR</span><input class="input" name="entry" placeholder="192.0.2.1 или 192.0.2.0/24" required></label><label class="field"><span class="field-label">Комментарий</span><input class="input" name="note" placeholder="Необязательно"></label><button class="btn primary" type="submit">Добавить</button></form>${accessTableMarkup(enriched,accessTableScope(),blocked?'Заблокированных адресов пока нет':'Разрешённых адресов пока нет')}${entries.length?`<div class="access-rule-footer"><button class="btn danger" data-clear-access-list="${mode}" type="button">${blocked?'Очистить список':'Очистить для выбранного прокси'}</button></div>`:''}`}
 function renderAccessFromState(){
 const c=document.getElementById('content'),a=state.access;if(!c||!a)return false;
 updateTopService(state.stats||state.settings);
 const history=a.history||[],favorites=history.filter(x=>x.favorite);
+const favoriteTotal=Number(a.favoriteHistoryTotal??favorites.length),historyTotal=Number(a.historyTotal??history.length);
 const blockedEntries=a.blockedEntries||[],allowedEntries=a.allowedEntries||[];
-const tabs=[['history','История подключений',history.length],['favorites','Избранные',favorites.length],['allowed','Разрешённые',allowedEntries.length],['blocked','Заблокированные',blockedEntries.length]];
+const tabs=[['history','История подключений',historyTotal],['favorites','Избранные',favoriteTotal],['allowed','Разрешённые',allowedEntries.length],['blocked','Заблокированные',blockedEntries.length]];
 if(!tabs.some(([key])=>key===state.accessTab))state.accessTab='history';
-const tabHtml=tabs.map(([key,label,count])=>`<button class="access-tab ${key} ${state.accessTab===key?'active':''}" data-access-tab="${key}" type="button" role="tab" aria-selected="${state.accessTab===key?'true':'false'}"><span class="access-tab-title">${label}</span><span class="access-tab-meta">Пользователей: ${count}</span></button>`).join('');
+const tabHtml=tabs.map(([key,label,count])=>'<button class="access-tab '+key+' '+(state.accessTab===key?'active':'')+'" data-access-tab="'+key+'" type="button" role="tab" aria-selected="'+(state.accessTab===key?'true':'false')+'"><span class="access-tab-title">'+label+'</span><span class="access-tab-meta">'+((key==='history'||key==='favorites')?'Записей: ':'Правил: ')+count+'</span></button>').join('');
 let panel='';
-if(state.accessTab==='favorites')panel=accessHistoryPanel(favorites,'Избранные','Закреплённые адреса всегда находятся здесь','Избранных адресов пока нет');
+if(state.accessTab==='favorites')panel=accessHistoryPanel(favorites,'Избранные','Закреплённые записи по парам «прокси — IP»','Избранных записей пока нет',favoriteTotal);
 else if(state.accessTab==='allowed')panel=accessRulesPanel('allow',allowedEntries);
 else if(state.accessTab==='blocked')panel=accessRulesPanel('block',blockedEntries);
 else panel=accessGroupedHistoryPanel(history,a);
-renderLoadedContent(c,`<section class="content-panel access-panel">${telemtDataStatusBanner(state.stats)}<div class="metrics-grid access-metrics">${statCard('Сейчас онлайн',esc(a.online),'good','accessOnline')}${statCard('Избранных',esc(favorites.length),'warn')}${statCard('Разрешено',esc(a.allowed),'good')}${statCard('Заблокировано',esc(a.blocked),'bad')}</div><div class="access-tabs" role="tablist">${tabHtml}</div><section class="access-tab-panel ${state.accessTab}" role="tabpanel">${panel}</section></section>`);
+const onlineHint='Количество активных пар «прокси — IP»; один IP на двух прокси учитывается дважды.';
+renderLoadedContent(c,'<section class="content-panel access-panel">'+telemtDataStatusBanner(state.stats)+'<div class="metrics-grid access-metrics">'+statCard('Активные пары «прокси — IP»',esc(a.online),'good','accessOnline',onlineHint)+statCard('Избранных записей',esc(favoriteTotal),'warn')+statCard('Разрешено',esc(a.allowed),'good')+statCard('Заблокировано',esc(a.blocked),'bad')+'</div><div class="access-tabs" role="tablist">'+tabHtml+'</div><section class="access-tab-panel '+state.accessTab+'" role="tabpanel">'+panel+'</section></section>');
 bindAccessEvents();scheduleAccessPanelAlign();return true;
 }
+
+
 function bindAccessEvents(){
 document.querySelectorAll('[data-access-tab]').forEach(b=>b.onclick=()=>{if(state.accessTab===b.dataset.accessTab)return;state.accessTab=b.dataset.accessTab;rememberAccessTab();requestAnimationFrame(renderAccessFromState)});
-const cleanupToggle=document.getElementById('botCleanupEnabled'),cleanupMinutes=document.getElementById('botCleanupMinutes');const saveBotCleanup=async()=>{if(!cleanupToggle||!cleanupMinutes)return;const enabled=cleanupToggle.checked,minutes=Number(cleanupMinutes.value||5);cleanupToggle.disabled=true;cleanupMinutes.disabled=true;try{const result=await post('/api/access/bot-cleanup',{enabled,minutes});const saved=result.botCleanup||{enabled,minutes};state.access.botCleanupEnabled=!!saved.enabled;state.access.botCleanupMinutes=Number(saved.minutes||minutes);notify(saved.enabled?`Удаление ботов включено: ${saved.minutes} мин.`:'Удаление ботов выключено');renderAccessFromState()}catch(err){notify(err.message,'bad');await loadAccess(false)}};if(cleanupToggle)cleanupToggle.onchange=saveBotCleanup;if(cleanupMinutes)cleanupMinutes.onchange=saveBotCleanup;
+const cleanupToggle=document.getElementById('botCleanupEnabled'),cleanupMinutes=document.getElementById('botCleanupMinutes');const saveBotCleanup=async()=>{if(!cleanupToggle||!cleanupMinutes)return;const enabled=cleanupToggle.checked,minutes=Number(cleanupMinutes.value||5);if(enabled&&!state.access?.botCleanupEnabled){cleanupToggle.disabled=true;cleanupMinutes.disabled=true;const candidates=Math.max(0,Number(state.access?.botCleanupCandidateCount||0));const confirmed=await richConfirmDialog('Включить очистку записей без трафика?',candidates+' записей сейчас имеют нулевой трафик. Если они не получат трафик за '+minutes+' мин., панель удалит их из истории подключений вместе с дневной историей трафика. Удаление необратимо без резервной копии.','Включить очистку',true);if(!confirmed){cleanupToggle.checked=false;cleanupToggle.disabled=false;cleanupMinutes.disabled=!state.access?.botCleanupEnabled;return}}cleanupToggle.disabled=true;cleanupMinutes.disabled=true;try{const result=await post('/api/access/bot-cleanup',{enabled,minutes});const saved=result.botCleanup||{enabled,minutes};state.access.botCleanupEnabled=!!saved.enabled;state.access.botCleanupMinutes=Number(saved.minutes||minutes);notify(saved.enabled?'Очистка записей без трафика включена: '+saved.minutes+' мин.':'Очистка записей без трафика выключена');renderAccessFromState()}catch(err){notify(err.message,'bad');await loadAccess(false)}};if(cleanupToggle)cleanupToggle.onchange=saveBotCleanup;if(cleanupMinutes)cleanupMinutes.onchange=saveBotCleanup;
+
+
 const form=document.getElementById('accessListForm');if(form)form.onsubmit=async e=>{e.preventDefault();const fd=new FormData(form),mode=form.dataset.accessListMode;try{await post('/api/access/add',{entry:fd.get('entry'),note:fd.get('note'),proxy:fd.get('proxy'),mode});notify('Адрес добавлен');await loadAccess(false)}catch(err){notify(err.message,'bad')}};
 document.querySelectorAll('[data-remove]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{await post('/api/access/remove',{entry:b.dataset.remove,mode:b.dataset.removeMode,proxy:b.dataset.proxy});notify('Правило удалено');await loadAccess(false)}catch(err){b.disabled=false;notify(err.message,'bad')}});
 document.querySelectorAll('[data-clear-access-list]').forEach(b=>b.onclick=async()=>{const proxy=b.dataset.clearAccessList==='allow'?form?.elements?.proxy?.value:'';try{await post('/api/access/clear',{mode:b.dataset.clearAccessList,proxy});notify('Список очищен');await loadAccess(false)}catch(err){notify(err.message,'bad')}});
