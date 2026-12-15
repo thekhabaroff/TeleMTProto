@@ -326,11 +326,17 @@ def sanitize_page_layout(value):
         point = raw_objects.get(key)
         if not isinstance(point, dict):
             continue
+        raw_x, raw_y = point.get("x"), point.get("y")
+        if raw_x is None or raw_y is None:
+            continue
         try:
-            x = round(max(-5000.0, min(5000.0, float(point.get("x") or 0))), 2)
-            y = round(max(-5000.0, min(5000.0, float(point.get("y") or 0))), 2)
+            x_value, y_value = float(raw_x), float(raw_y)
         except (TypeError, ValueError):
             continue
+        if not math.isfinite(x_value) or not math.isfinite(y_value) or x_value == -1 or y_value == -1:
+            continue
+        x = round(max(-5000.0, min(5000.0, x_value)), 2)
+        y = round(max(-5000.0, min(5000.0, y_value)), 2)
         try:
             scale = round(max(0.25, min(4.0, float(point.get("scale") or 1))), 3)
         except (TypeError, ValueError):
