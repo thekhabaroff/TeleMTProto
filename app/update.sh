@@ -71,7 +71,7 @@ for rel in \
     .dockerignore .gitignore compose.yaml Dockerfile install.sh version \
     app/Caddyfile app/mtproto.sh app/project.py app/setup.sh app/update.sh app/caddy.sh app/proxy.py app/policy.py \
     web/server.py web/control.py web/config.py web/database.py web/auth.py web/telemt.py web/stats.py \
-    web/settings.py web/routes.py web/updates.py web/changelog.json web/index.html web/cover.html web/connect.sh web/page.sh \
+    web/settings.py web/routes.py web/server_metrics.py web/updates.py web/changelog.json web/index.html web/cover.html web/connect.sh web/page.sh \
     telemt/config.toml data/.gitkeep backups/.gitkeep \
     app/filter/Dockerfile app/filter/entrypoint.sh app/filter/prepare.sh \
     app/filter/profile.lua; do

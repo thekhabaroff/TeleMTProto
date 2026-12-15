@@ -62,6 +62,7 @@ from settings import (
     update_proxy_settings,
 )
 from stats import invalidate_stats_cache, proxy_client_page, stats_live_payload, stats_payload_cached, telegram_ping_snapshot
+from server_metrics import server_metrics_payload
 from telemt import (
     access_rules_snapshot,
     apply_access_rules,
@@ -198,6 +199,11 @@ class Handler(BaseHTTPRequestHandler):
             if not self.require_auth():
                 return
             self.send_json(stats_live_payload())
+            return
+        if path == "/api/server/metrics":
+            if not self.require_auth():
+                return
+            self.send_json(server_metrics_payload())
             return
         if path == "/api/service/ping":
             if not self.require_auth():

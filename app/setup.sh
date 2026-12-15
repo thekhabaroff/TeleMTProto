@@ -60,6 +60,7 @@ for required in \
     "$PACKAGE_ROOT/web/stats.py" \
     "$PACKAGE_ROOT/web/settings.py" \
     "$PACKAGE_ROOT/web/routes.py" \
+    "$PACKAGE_ROOT/web/server_metrics.py" \
     "$PACKAGE_ROOT/web/updates.py" \
     "$PACKAGE_ROOT/web/changelog.json" \
     "$PACKAGE_ROOT/web/index.html" \
