@@ -2,8 +2,9 @@ FROM docker:cli AS docker_cli
 
 FROM python:latest
 
-LABEL org.opencontainers.image.title="TeleMTProto panel"
+LABEL org.opencontainers.image.title="TeleMTProto"
 
+RUN pip install --no-cache-dir argon2-cffi==25.1.0 && python3 -c "from argon2 import PasswordHasher"
 RUN apt-get update \
     && apt-get install -y --no-install-recommends bash ca-certificates iproute2 openssl \
     && rm -rf /var/lib/apt/lists/*
@@ -18,6 +19,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY web/ /app/
+COPY app/controller.py app/backup.py /app/
 RUN cp /app/control.py /app/mtproto_control.py
 
 CMD ["python3", "/app/server.py"]

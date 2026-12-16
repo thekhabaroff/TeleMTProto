@@ -108,6 +108,10 @@ if ! grep -Fxq controller <<<"$PACKAGE_SERVICES" \
     echo "В архиве не согласованы panel и controller: нужны сервисы, общий том control:/run/mtproto и ожидание controller health. Обновление отменено до изменения служб." >&2
     exit 1
 fi
+if ! grep -Fqx 'COPY app/controller.py app/backup.py /app/' "$PACKAGE_ROOT/Dockerfile"; then
+    echo "Dockerfile из архива не копирует controller.py и backup.py в образ; обновление отменено до изменения служб." >&2
+    exit 1
+fi
 
 if [[ -L /var/www/html || ( -e /var/www/html && ! -d /var/www/html ) ]]; then
     echo "Каталог /var/www/html занят ссылкой или не является каталогом; обновление отменено." >&2
