@@ -821,6 +821,7 @@ def stats_payload():
         user_traffic = traffic_by_proxy.get(username, {})
         user_total_traffic = safe_int(user_traffic.get("total"), 0)
         user_day_traffic = safe_int(user_traffic.get("day"), 0)
+        unassigned_traffic = safe_int(stat_get("proxy_traffic_pending_" + proxy_stat_key(username)), 0)
         proxies.append({
             "username": username,
             "note": user.get("note") or "",
@@ -836,7 +837,8 @@ def stats_payload():
             "favoriteOnlineCount": safe_int(counts.get("favoriteOnline"), 0),
             "regularClientCount": safe_int(counts.get("regular"), 0),
             "regularOnlineCount": safe_int(counts.get("regularOnline"), 0),
-            "unassignedTraffic": safe_int(stat_get("proxy_traffic_pending_" + proxy_stat_key(username)), 0),
+            "unassignedTraffic": unassigned_traffic,
+            "unassignedTrafficHuman": fmt_bytes(unassigned_traffic),
             "totalTraffic": user_total_traffic,
             "totalTrafficHuman": fmt_bytes(user_total_traffic),
             "dayTraffic": user_day_traffic,

@@ -287,13 +287,14 @@ def telemt_metric_user_octets(metrics):
     """Parse per-user process counters without treating missing series as zero."""
     counters = {}
     for line in metrics.splitlines():
-        if line.startswith("telemt_user_octets_from_client{"):
-            direction = "rx"
-        elif line.startswith("telemt_user_octets_to_client{"):
-            direction = "tx"
-        else:
+        metric_match = re.match(
+            r"telemt_user_octets_(from_client|to_client)(?:_total)?\{",
+            line,
+        )
+        if not metric_match:
             continue
-        match = re.search(r'user="((?:\\\\.|[^"\\\\])*)"', line)
+        direction = "rx" if metric_match.group(1) == "from_client" else "tx"
+        match = re.search(r'user="((?:\\.|[^"\\])*)"', line)
         if not match:
             continue
         try:
@@ -744,6 +745,13 @@ def update_proxy_client_sessions(
             candidates = sorted(active_by_user.get(proxy) or [])
             visible_candidates = [ip for ip in candidates if (proxy, ip) not in ignored_pairs]
             ips = visible_candidates or candidates
+            if not ips and not after_gap:
+                # Traffic counters are sampled periodically; a short session may
+                # end between samples. Use Telemt's recent-IP window as an
+                # explicitly approximate fallback when no IP is active now.
+                recent_candidates = sorted((recent_by_user or {}).get(proxy) or [])
+                visible_recent = [ip for ip in recent_candidates if (proxy, ip) not in ignored_pairs]
+                ips = visible_recent or recent_candidates
             if not ips or after_gap:
                 conn.execute("""
                     INSERT INTO stats(key,value) VALUES(?,?)
