@@ -65,6 +65,42 @@ services:
         max-size: "5m"
         max-file: "2"
 
+  controller:
+    image: telemtproto:latest
+    pull_policy: never
+    container_name: controller
+    command: ["python3", "/app/controller.py"]
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      MTPROTO_CONTROLLER: "1"
+      DOCKER_CONFIG: /tmp/docker
+      TELEGRAM_ALERT_TOKEN: "${TELEGRAM_ALERT_TOKEN:-}"
+      TELEGRAM_ALERT_CHAT_ID: "${TELEGRAM_ALERT_CHAT_ID:-}"
+    volumes:
+      - /opt/mtproto:/opt/mtproto
+      - /var/www/html:/var/www/html
+      - /var/run/docker.sock:/var/run/docker.sock
+      - control:/run/mtproto
+      - telemt-data:/mnt/telemt-data:ro
+    cap_add:
+      - NET_ADMIN
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import socket; s=socket.socket(socket.AF_UNIX); s.connect('/run/mtproto/control.sock'); s.close()"]
+      interval: 20s
+      timeout: 4s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "3"
+
   panel:
     image: telemtproto:latest
     build:
@@ -73,19 +109,21 @@ services:
     container_name: telemtproto
     restart: unless-stopped
     network_mode: host
-    env_file:
-      - .env
+    user: "10001:10001"
     environment:
       PANEL_PORT: "${PANEL_PORT:-9088}"
       MTPROTO_PANEL_CONTAINER: "1"
-      DOCKER_CONFIG: /tmp/docker
-      PYTHONDONTWRITEBYTECODE: "1"
+    depends_on:
+      controller:
+        condition: service_healthy
     volumes:
-      - /opt/mtproto:/opt/mtproto
-      - /var/www/html:/var/www/html
-      - /var/run/docker.sock:/var/run/docker.sock
-    cap_add:
-      - NET_ADMIN
+      - ./telemt:/opt/mtproto/telemt
+      - ./compose.yaml:/opt/mtproto/compose.yaml:ro
+      - ./version:/opt/mtproto/version:ro
+      - /var/www/html:/var/www/html:ro
+      - control:/run/mtproto:ro
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
     read_only: true
@@ -110,8 +148,6 @@ services:
     container_name: caddy
     restart: unless-stopped
     network_mode: host
-    env_file:
-      - .env
     environment:
       ACME_EMAIL: "${ACME_EMAIL:-}"
       FAKE_DOMAIN: "${FAKE_DOMAIN:-}"
@@ -148,5 +184,6 @@ services:
         max-file: "2"
 
 volumes:
+  control:
   telemt-data:
     name: ${TELEMT_DATA_VOLUME:-mtproto-telemt-data}

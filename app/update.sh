@@ -87,6 +87,28 @@ for rel in \
         exit 1
     }
 done
+
+# The panel and controller communicate over one shared Unix-socket volume.
+# Reject mismatched archives before creating backups or changing live services.
+if ! PACKAGE_SERVICES="$(docker compose --env-file "$BASE_DIR/.env" -f "$PACKAGE_ROOT/compose.yaml" config --services 2>/dev/null)"; then
+    echo "Не удалось проверить Compose-файл из архива; обновление отменено до изменения служб." >&2
+    exit 1
+fi
+if ! grep -Fxq controller <<<"$PACKAGE_SERVICES" \
+    || ! grep -Fxq panel <<<"$PACKAGE_SERVICES" \
+    || [[ "$(grep -Ec '^[[:space:]]+- control:/run/mtproto(:ro)?$' "$PACKAGE_ROOT/compose.yaml" || true)" -lt 2 ]] \
+    || ! awk '
+        /^  panel:$/ { in_panel=1; next }
+        in_panel && /^  [[:alnum:]_-]+:$/ { in_panel=0; in_dep=0 }
+        in_panel && /^    depends_on:$/ { in_dep=1; next }
+        in_panel && in_dep && /^      controller:$/ { has_controller=1 }
+        in_panel && in_dep && /^        condition: service_healthy$/ { waits_for_health=1 }
+        END { exit !(has_controller && waits_for_health) }
+    ' "$PACKAGE_ROOT/compose.yaml"; then
+    echo "В архиве не согласованы panel и controller: нужны сервисы, общий том control:/run/mtproto и ожидание controller health. Обновление отменено до изменения служб." >&2
+    exit 1
+fi
+
 if [[ -L /var/www/html || ( -e /var/www/html && ! -d /var/www/html ) ]]; then
     echo "Каталог /var/www/html занят ссылкой или не является каталогом; обновление отменено." >&2
     exit 1
