@@ -792,6 +792,35 @@ done
 if (( ! telemt_ready )); then
     echo "Результаты Docker healthcheck Telemt:" >&2
     docker inspect --format '{{if .State.Health}}{{range .State.Health.Log}}{{printf "exit=%d output=%s\n" .ExitCode .Output}}{{end}}{{else}}У контейнера нет healthcheck.{{end}}' telemt >&2 || true
+    echo "Ответ Telemt API /v1/health:" >&2
+    python3 - <<'PYHEALTH' >&2 || true
+import json
+from urllib import error, request
+
+try:
+    response = request.urlopen("http://127.0.0.1:9091/v1/health", timeout=3)
+    status = response.status
+    body = response.read(4096)
+except error.HTTPError as exc:
+    status = exc.code
+    body = exc.read(4096)
+except Exception as exc:
+    print(f"API недоступен: {type(exc).__name__}: {exc}")
+else:
+    response.close()
+
+if "status" in globals():
+    print(f"HTTP {status}")
+    try:
+        payload = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        print(body.decode("utf-8", "replace")[:1024])
+    else:
+        if isinstance(payload, dict) and payload.get("ok") is False:
+            print(json.dumps({"error": payload.get("error"), "request_id": payload.get("request_id")}, ensure_ascii=False))
+        else:
+            print(json.dumps(payload, ensure_ascii=False))
+PYHEALTH
     docker logs --tail 100 telemt >&2 || true
     echo "Telemt не прошёл проверку здоровья; Caddy не будет переключён." >&2
     false
