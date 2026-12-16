@@ -169,8 +169,8 @@ class Handler(socketserver.StreamRequestHandler):
 
 def prepare():
     folder=config.DATA_DIR
-    os.chown(folder,0,10001)
-    os.chmod(folder,0o1771)
+    os.chown(folder,0,65532)
+    os.chmod(folder,0o1770)
     for name in ("mtproto.db","mtproto.db-wal","mtproto.db-shm",".config.lock","config.toml"):
         path=folder/name
         config.assert_managed_file(path)

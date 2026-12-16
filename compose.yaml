@@ -110,6 +110,8 @@ services:
     restart: unless-stopped
     network_mode: host
     user: "10001:10001"
+    group_add:
+      - "65532"
     environment:
       PANEL_PORT: "${PANEL_PORT:-9088}"
       MTPROTO_PANEL_CONTAINER: "1"
