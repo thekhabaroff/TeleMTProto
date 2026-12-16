@@ -790,6 +790,8 @@ for _ in $(seq 1 100); do
     sleep 1
 done
 if (( ! telemt_ready )); then
+    echo "Результаты Docker healthcheck Telemt:" >&2
+    docker inspect --format '{{if .State.Health}}{{range .State.Health.Log}}{{printf "exit=%d output=%s\n" .ExitCode .Output}}{{end}}{{else}}У контейнера нет healthcheck.{{end}}' telemt >&2 || true
     docker logs --tail 100 telemt >&2 || true
     echo "Telemt не прошёл проверку здоровья; Caddy не будет переключён." >&2
     false
