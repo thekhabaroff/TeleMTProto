@@ -28,6 +28,7 @@ RUN set -eux; \
 
 COPY entrypoint.sh /usr/local/sbin/filter-entrypoint
 COPY profile.lua /usr/local/share/telemtproto/filter/profile.lua
+COPY handshake.lua /usr/local/share/telemtproto/filter/handshake.lua
 RUN chmod 0755 /usr/local/sbin/filter-entrypoint
 
 ENTRYPOINT ["/usr/local/sbin/filter-entrypoint"]
