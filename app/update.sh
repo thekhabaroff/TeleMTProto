@@ -241,8 +241,7 @@ if [[ -n "$OLD_PANEL_TAG_IMAGE" ]]; then
 fi
 if [[ "$OLD_PANEL_CONTAINER" == telemtproto && "$OLD_PANEL_IMAGE_REF" == telemtproto:latest \
     && "$OLD_PANEL_TAG_PRESENT" == 1 && "$OLD_PANEL_TAG_IMAGE" != "$OLD_PANEL_IMAGE" ]]; then
-    echo "Контейнер telemtproto запущен не из текущего telemtproto:latest. Согласуйте тег и контейнер перед обновлением." >&2
-    exit 1
+    echo "Тег telemtproto:latest отличается от работающего образа панели; оба образа будут сохранены перед обновлением."
 fi
 OLD_PANEL_LEGACY_TAG_IMAGE="$(docker image inspect --format '{{.Id}}' mtproto-panel:latest 2>/dev/null || true)"
 
@@ -467,9 +466,10 @@ PY
         if [[ -n "$OLD_PANEL_IMAGE" && -n "$OLD_PANEL_IMAGE_REF" ]]; then
             docker tag "$OLD_PANEL_IMAGE" "$OLD_PANEL_IMAGE_REF" || rollback_failed=1
         fi
-        if (( OLD_PANEL_TAG_PRESENT )); then
+        if (( OLD_PANEL_TAG_PRESENT )) && [[ "$OLD_PANEL_TAG_IMAGE" == "$OLD_PANEL_IMAGE" \
+            || "$OLD_PANEL_IMAGE_REF" != telemtproto:latest ]]; then
             docker tag "$OLD_PANEL_TAG_IMAGE" telemtproto:latest || rollback_failed=1
-        else
+        elif (( ! OLD_PANEL_TAG_PRESENT )); then
             docker image rm telemtproto:latest >/dev/null 2>&1 || true
         fi
         [[ -z "$OLD_MEKO_IMAGE" ]] || docker tag "$OLD_MEKO_IMAGE" mtproto-meko:latest || rollback_failed=1
@@ -539,9 +539,10 @@ PY
         if [[ -n "$OLD_PANEL_IMAGE" && -n "$OLD_PANEL_IMAGE_REF" ]]; then
             docker tag "$OLD_PANEL_IMAGE" "$OLD_PANEL_IMAGE_REF" >/dev/null 2>&1
         fi
-        if (( OLD_PANEL_TAG_PRESENT )); then
+        if (( OLD_PANEL_TAG_PRESENT )) && [[ "$OLD_PANEL_TAG_IMAGE" == "$OLD_PANEL_IMAGE" \
+            || "$OLD_PANEL_IMAGE_REF" != telemtproto:latest ]]; then
             docker tag "$OLD_PANEL_TAG_IMAGE" telemtproto:latest >/dev/null 2>&1
-        else
+        elif (( ! OLD_PANEL_TAG_PRESENT )); then
             docker image rm telemtproto:latest >/dev/null 2>&1 || true
         fi
         [[ -z "$OLD_MEKO_IMAGE" ]] || docker tag "$OLD_MEKO_IMAGE" mtproto-meko:latest >/dev/null 2>&1
