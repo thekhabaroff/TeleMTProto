@@ -2,3 +2,7 @@
 !Dockerfile
 !web/
 !web/**
+!app/
+app/**
+!app/controller.py
+!app/backup.py
