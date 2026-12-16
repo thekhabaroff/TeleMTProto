@@ -13,6 +13,7 @@ try:
     import control
     sys.modules["mtproto_control"] = control
     import server
+    from telemt import set_proxy_pause, pause_state
 except Exception as exc:
     print(f"Не удалось загрузить контроллер панели: {exc}", file=sys.stderr)
     raise SystemExit(1)
@@ -28,12 +29,18 @@ def main() -> int:
     action = sys.argv[1]
     try:
         server.init_db()
-        if action == "stop":
-            ok, error = server.stop_proxy()
-            if not ok:
-                print(f"Не удалось остановить Telemt: {error or 'ошибка остановки'}", file=sys.stderr)
+        if action in ("stop", "start"):
+            if action == "start" and not server.proxy_container_state()[0]:
+                ok, error = server.start_proxy(recreate=True, apply_rules=False)
+                if not ok:
+                    print(error, file=sys.stderr)
+                    return 1
+            result = set_proxy_pause(action == "stop", pause_state()["revision"])
+            if not result["ok"]:
+                print(result["error"], file=sys.stderr)
                 return 1
-            print("Прокси остановлен. Панель и веб-маскировщик оставлены запущенными.")
+            print("Пауза для новых подключений. Открытые сеансы могут продолжаться." if result["paused"]
+                  else "Пауза снята. Индивидуальные состояния ключей сохранены.")
             return 0
 
         ok, error = server.start_proxy(recreate=True)

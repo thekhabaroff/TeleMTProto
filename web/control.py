@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import os
+import client as ipc
 from pathlib import Path
 import shutil
 import sqlite3
@@ -21,54 +22,12 @@ SERVICE = "telemt"
 
 
 def panel_service_compose(panel_port=9088):
-    """Return the panel service stanza shared by the static and rendered Compose files."""
-    try:
-        panel_port = int(panel_port)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("Некорректный порт панели") from exc
-    if not 1 <= panel_port <= 65535:
-        raise ValueError("Некорректный порт панели")
-    return f'''
-  panel:
-    image: telemtproto:latest
-    build:
-      context: /opt/mtproto
-      dockerfile: Dockerfile
-    container_name: telemtproto
-    restart: unless-stopped
-    network_mode: host
-    env_file:
-      - /opt/mtproto/.env
-    environment:
-      PANEL_PORT: '{panel_port}'
-      MTPROTO_PANEL_CONTAINER: "1"
-      DOCKER_CONFIG: /tmp/docker
-      PYTHONDONTWRITEBYTECODE: "1"
-    volumes:
-      - /opt/mtproto:/opt/mtproto
-      - /var/www/html:/var/www/html
-      - /var/run/docker.sock:/var/run/docker.sock
-    cap_add:
-      - NET_ADMIN
-    security_opt:
-      - no-new-privileges:true
-    read_only: true
-    tmpfs:
-      - /tmp
-      - /run
-      - /var/tmp
-    healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:{panel_port}/healthz', timeout=3)"]
-      interval: 30s
-      timeout: 5s
-      start_period: 10s
-      retries: 3
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "5m"
-        max-file: "3"
-'''
+    for root in (BASE_DIR, Path(__file__).resolve().parents[1]):
+        path = root / "compose.yaml"
+        if path.is_file():
+            stanza = path.read_text().split("\n  panel:\n", 1)[1].split("\n  mtproto-mask:", 1)[0]
+            return "  panel:\n" + stanza.replace("${PANEL_PORT:-9088}", str(int(panel_port)))
+    raise FileNotFoundError("compose.yaml")
 
 
 @dataclass
@@ -90,6 +49,8 @@ def run(cmd, timeout=30):
 
 
 def compose(*args, timeout=90):
+    if ipc.RESTRICTED:
+        return CommandResult(**ipc.request("compose", {"args": list(args)}))
     if not COMPOSE_FILE.is_file() or COMPOSE_FILE.is_symlink():
         return CommandResult(1, "", "Не найден безопасный файл compose")
     command = [
@@ -100,6 +61,11 @@ def compose(*args, timeout=90):
 
 
 def container_state(service=SERVICE):
+    if ipc.RESTRICTED:
+        try:
+            return tuple(ipc.request("state", {"service": service}))
+        except ipc.Unavailable:
+            return False, "unknown"
     result = run(["docker", "container", "inspect", "--format", "{{json .State}}", service], timeout=8)
     if result.returncode or not result.stdout.strip():
         return False, "missing"
@@ -165,6 +131,8 @@ def port_available(port, *, allow_shared_443=False, current_port=None, current_r
 
 
 def backup_state(label="telemt-update", keep=20):
+    if ipc.RESTRICTED:
+        return ipc.request("backup-change" if label=="config-change" else "backup-update", {})
     """Create a private, timestamped backup of the config and SQLite database."""
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     destination = BACKUP_DIR / f"{label}-{stamp}"
@@ -197,13 +165,56 @@ def backup_state(label="telemt-update", keep=20):
 
 
 def render_connect_page():
+    if ipc.RESTRICTED:
+        return CommandResult(**ipc.request("render", {}))
     script = BASE_DIR / "web" / "page.sh"
     if not script.is_file() or script.is_symlink():
         return CommandResult(1, "", "Не найден генератор страницы подключения")
     return run(["bash", str(script)], timeout=45)
 
 
+def verify_runtime():
+    """Check readiness, persisted policies and local HTTPS through the public host."""
+    import http.client
+    import socket
+    import ssl
+    import tomllib
+    import diagnostics
+    import telemt
+    from config import load_env
+
+    try:
+        if diagnostics.readiness(*diagnostics.probe("health/ready"))[0] != "ready":
+            return False
+        path = BASE_DIR / "telemt/config.toml"
+        access = tomllib.loads(path.read_text())["access"]
+        paused = telemt.pause_state()["paused"]
+        expected = {u["username"]:bool(u["enabled"]) and not paused
+                    for u in telemt.read_users(include_disabled=True)}
+        if set(expected) != set(access["users"]) or any(
+                enabled != access.get("user_enabled", {}).get(name, True)
+                for name, enabled in expected.items()) or not telemt.confirm_access(path):
+            return False
+        env = load_env()
+        domain = env.get("PANEL_DOMAIN") or env["SERVER_IP"]
+        port = int(env["PROXY_PORT"])
+        cookie = env["PANEL_COOKIE_NAME"] + "=" + env["PANEL_COOKIE_VALUE"]
+        connection = http.client.HTTPSConnection(domain,port,timeout=6)
+        try:
+            with socket.create_connection(("127.0.0.1",port),timeout=6) as raw:
+                connection.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=domain)
+                connection.request("GET","/api/bootstrap",headers={"Cookie":cookie})
+                response = connection.getresponse()
+                return response.status == 200 and bool(json.loads(response.read(65536)).get("csrf"))
+        finally:
+            connection.close()
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
+        return False
+
+
 def update_telemt():
+    if ipc.RESTRICTED:
+        return CommandResult(**ipc.request("update", {}))
     """Pull and apply the Telemt image; restore the previous local image on failure."""
     old = run([
         "docker", "container", "inspect", "--format", "{{.Image}}|{{.Config.Image}}", SERVICE
@@ -214,22 +225,24 @@ def update_telemt():
     if not old_image_id.startswith("sha256:") or not old_reference:
         return CommandResult(1, "", "Не удалось безопасно определить текущий образ Telemt")
 
+    rollback_tag = f"telemt:rollback-{time.time_ns()}"
+    protect = run(["docker", "tag", old_image_id, rollback_tag], timeout=20)
+    if protect.returncode:
+        return CommandResult(1, "", "Не удалось сохранить прежний образ")
     pull = compose("pull", SERVICE, timeout=600)
     if pull.returncode:
+        run(["docker", "image", "rm", rollback_tag], timeout=20)
         return pull
     applied = compose("up", "-d", "--no-deps", "--force-recreate", SERVICE, timeout=180)
-    if applied.returncode:
-        _restore_image(old_image_id, old_reference)
+    if not applied.returncode and wait_for_state(True, timeout=75)[0] and verify_runtime():
+        run(["docker", "image", "rm", rollback_tag], timeout=20)
         return applied
-    ready, health = wait_for_state(True, timeout=75)
-    if ready:
-        return CommandResult(0, applied.stdout, applied.stderr)
 
     restored = _restore_image(old_image_id, old_reference)
-    detail = f"Новый образ не прошёл проверку запуска (состояние: {health})"
-    if restored.returncode:
-        detail += "; автоматический откат тоже завершился ошибкой: " + (restored.stderr or restored.stdout)[-800:]
-    return CommandResult(1, "", detail)
+    if restored.returncode or not wait_for_state(True, timeout=75)[0] or not verify_runtime():
+        return CommandResult(1, "", "Новый образ не запущен. Ошибка отката Telemt.")
+    run(["docker", "image", "rm", rollback_tag], timeout=20)
+    return CommandResult(1, "", "Новый образ не запущен. Откат Telemt проверен.")
 
 
 def _restore_image(image_id, reference):

@@ -1,5 +1,7 @@
 """Environment configuration and managed file helpers."""
 import os
+import client as ipc
+import json
 import re
 import secrets
 import shlex
@@ -37,6 +39,8 @@ def _decode_env_value(raw):
     return raw
 
 def load_env():
+    if ipc.RESTRICTED:
+        return json.loads(Path("/run/mtproto/settings.json").read_text())
     data = {}
     if ENV_FILE.exists():
         for line in ENV_FILE.read_text(errors="ignore").splitlines():
@@ -63,6 +67,8 @@ def raw_secret_from_env(env):
     return secrets.token_hex(16)
 
 def run_cmd(cmd, timeout=5):
+    if ipc.RESTRICTED:
+        return ipc.command(cmd)
     try:
         return subprocess.run(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
     except Exception as exc:
@@ -72,7 +78,7 @@ def run_cmd(cmd, timeout=5):
             stderr = str(exc)
         return Result()
 
-def atomic_write_file(path, content, mode=0o600):
+def atomic_write_file(path, content, mode=0o600, *, owner=None):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() or path.is_symlink():
@@ -81,14 +87,15 @@ def atomic_write_file(path, content, mode=0o600):
             raise RuntimeError(f"unsafe managed file: {path}")
     fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
     try:
+        if owner is not None:
+            os.fchown(fd, *owner)
         os.fchmod(fd, mode)
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            fd = -1
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-        fd = -1
         os.replace(temp_name, path)
-        os.chmod(path, mode)
     finally:
         if fd >= 0:
             os.close(fd)
@@ -132,11 +139,13 @@ def assert_existing_compose(path):
     if (
         services.count("telemt") != 1
         or services.count("panel") != 1
-        or any(item not in {"telemt", "panel", "mtproto-mask", "filter"} for item in services)
+        or any(item not in {"telemt", "panel", "mtproto-mask", "controller", "filter"} for item in services)
     ):
         raise RuntimeError("unexpected service in the MTProto Compose file")
 
 def write_env(env):
+    if ipc.RESTRICTED:
+        return ipc.request("write-env", {"values":env})
     if env.get("WEB_PROXY_MODE") not in {None, "", "native", "nginx", "caddy"}:
         env["WEB_PROXY_MODE"] = "native"
     ordered = [
@@ -187,6 +196,7 @@ def write_env(env):
         "PANEL_COOKIE_NAME",
         "PANEL_COOKIE_VALUE",
     ]
+    ordered.extend(("TELEGRAM_ALERT_TOKEN", "TELEGRAM_ALERT_CHAT_ID"))
     lines = []
     for key in ordered:
         value = str(env.get(key, "") or "")

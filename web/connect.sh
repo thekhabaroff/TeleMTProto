@@ -489,13 +489,34 @@ h1{font-size:1.4rem;font-weight:700;margin-bottom:.4rem;letter-spacing:-.01em;li
   ${_page_canvas_html}
 </div>
 <script>
+${_MT_CONNECT_LAYOUT}
 var TG=${_tg_url_js},PAGE_LAYOUT_RAW=${_page_layout_json},done=false,closeTimer=null;
 function applySavedContentLayout(canvas,designWidth){var layout={};try{layout=JSON.parse(PAGE_LAYOUT_RAW||'{}')||{}}catch(e){}var content=layout&&typeof layout.content==='object'?layout.content:{};canvas.querySelectorAll('[data-object-id]').forEach(function(node){var saved=content[node.getAttribute('data-object-id')];if(!saved||typeof saved!=='object')return;var left=Number(saved.x),top=Number(saved.y),savedWidth=Number(saved.width),width=savedWidth>0?savedWidth:(Number(saved.rw)>0?Number(saved.rw)*designWidth:0),scale=Math.max(.1,Math.min(8,Number(saved.scale)||1));if(Number.isFinite(left))node.style.left=left+'px';if(Number.isFinite(top))node.style.top=top+'px';if(Number.isFinite(width)&&width>0){width=Math.max(24,width);node.style.width=width+'px';var image=node.querySelector('img');if(image){image.style.width=width+'px';image.style.height='auto'}}node.style.transformOrigin='top left';node.style.transform='scale('+scale+')'})}
-function preparePageCanvas(){var viewport=document.querySelector('.telemtproto-page-viewport'),canvas=document.querySelector('.telemtproto-page-canvas');if(!viewport||!canvas)return;var designWidth=Math.max(320,Number(canvas.dataset.designWidth)||1600),designHeight=Math.max(180,Number(canvas.dataset.designHeight)||900),pageUnit=Math.max(.25,Math.min(designWidth/19,designHeight/9)),pageWidth=pageUnit*19,pageHeight=pageUnit*9,pageLeft=Math.max(0,(designWidth-pageWidth)/2),pageTop=Math.max(0,(designHeight-pageHeight)/2);applySavedContentLayout(canvas,designWidth);function fit(){var availableWidth=Math.max(1,document.documentElement.clientWidth||window.innerWidth||pageWidth),availableHeight=Math.max(1,document.documentElement.clientHeight||window.innerHeight||pageHeight),scale=Math.max(.05,Math.min(availableWidth/pageWidth,availableHeight/pageHeight));viewport.style.width=Math.ceil(pageWidth*scale)+'px';viewport.style.height=Math.ceil(pageHeight*scale)+'px';canvas.style.left=(-pageLeft*scale)+'px';canvas.style.top=(-pageTop*scale)+'px';canvas.style.transform='scale('+scale+')';canvas.dataset.telemtprotoScale=String(scale)}fit();window.addEventListener('resize',fit)}
+function preparePageCanvas(){
+  const viewport=document.querySelector('.telemtproto-page-viewport')
+  const canvas=document.querySelector('.telemtproto-page-canvas')
+  const button=canvas.querySelector('.telemtproto-page-button')
+  let saved={}
+  try{saved=JSON.parse(PAGE_LAYOUT_RAW||'{}')||{}}catch{}
+  const width=Number(canvas.dataset.designWidth),height=Number(canvas.dataset.designHeight)
+  applySavedContentLayout(canvas,width)
+  function fit(){
+    const model={width,height,objects:saved.objects,buttonWidth:button?.offsetWidth,buttonHeight:button?.offsetHeight}
+    const layout=fitConnectCanvas(viewport,canvas,model,{width:document.documentElement.clientWidth,height:window.innerHeight})
+    if(button)Object.assign(button.style,{left:layout.button.x+'px',top:layout.button.y+'px',
+      transformOrigin:'top left',transform:'scale('+layout.button.scale+')'})
+  }
+  fit()
+  document.fonts?.ready.then(fit)
+  window.addEventListener('resize',fit)
+}
 preparePageCanvas();
 function trackConnectView(){try{fetch('/api/public/connect-view',{method:'POST',credentials:'same-origin',cache:'no-store',keepalive:true,headers:{'Content-Type':'application/json'},body:'{}'}).catch(function(){})}catch(e){}}
 trackConnectView();
-function closePage(){try{if(window.Telegram&&window.Telegram.WebApp&&typeof window.Telegram.WebApp.close==='function')window.Telegram.WebApp.close()}catch(e){}try{window.close()}catch(e){}setTimeout(function(){if(document.visibilityState==='hidden')return;try{if(history.length>1)history.back()}catch(e){}},180)}
+function closePage(){
+  try{window.Telegram?.WebApp?.close()}catch{}
+  try{window.close()}catch{}
+}
 function scheduleClose(){if(closeTimer)clearTimeout(closeTimer);closeTimer=setTimeout(closePage,15000);}
 function go(){if(done)return;done=true;scheduleClose();window.location.href=TG;}
 scheduleClose();

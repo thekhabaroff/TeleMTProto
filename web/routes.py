@@ -1,4 +1,9 @@
 """HTTP request handlers and panel routes."""
+import time
+from diagnostics import diagnostics_snapshot
+from telemt import set_proxy_pause, set_limits
+from limits import limits_payload
+from stats import current_snapshot
 import hmac
 import ipaddress
 import json
@@ -11,7 +16,7 @@ from pathlib import Path
 from auth import (
     CONNECT_VISITOR_COOKIE,
     SESSION_COOKIE,
-    SESSION_TTL,
+    SESSION_MAX,
     connect_visitor_id,
     create_session,
     delete_session,
@@ -62,7 +67,9 @@ from settings import (
     update_proxy_settings,
 )
 from stats import invalidate_stats_cache, proxy_client_page, stats_live_payload, stats_payload_cached, telegram_ping_snapshot
-from server_metrics import server_metrics_payload
+from metrics import server_metrics_payload
+from history import FIELDS, SnapshotChanged, export_csv
+from series import daily_series
 from telemt import (
     access_rules_snapshot,
     apply_access_rules,
@@ -80,7 +87,21 @@ from updates import (
     version_payload,
 )
 
+import os
+import auth
+import policy as hp
+import client as ipc
+import hashlib
+
 HTML_PAGE = Path(__file__).with_name("index.html").read_text(encoding="utf-8")
+
+ASSETS = {}
+for filename in ['connect.js', 'charts.js', 'preferences.js', 'panel.js', 'tables.js', 'marketing.js', 'panel.css']:
+    content = Path(__file__).with_name(filename).read_bytes()
+    path = "/assets/" + filename
+    ASSETS[path] = content
+    HTML_PAGE = HTML_PAGE.replace(path+'"',path+"?v="+hashlib.sha256(content).hexdigest()[:16]+'"')
+
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "MTProtoPanel/1.0"
@@ -90,15 +111,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def parsed(self):
         return urllib.parse.urlparse(self.path)
-
-    def body_json(self):
-        length = int(self.headers.get("Content-Length") or 0)
-        if length <= 0:
-            return {}
-        try:
-            return json.loads(self.rfile.read(length).decode("utf-8"))
-        except Exception:
-            return {}
 
     def send_json(self, payload, status=200, cookie=None):
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -119,7 +131,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_html(self):
         version = public_mtproto_version()
-        page = HTML_PAGE.replace("const mtprotoVersion='';", "const mtprotoVersion=" + json.dumps(version) + ";", 1)
+        import html
+        page = HTML_PAGE.replace("__PANEL_VERSION__", html.escape(version, quote=True))
         data = page.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -164,8 +177,24 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def do_GET(self):
+        try:
+            self.handle_get()
+        except ipc.Unavailable as exc:
+            self.send_json({"error":str(exc)},503)
+
+    def handle_get(self):
         init_db()
         path = self.parsed().path
+        if path in ASSETS:
+            data = ASSETS[path]
+            self.send_response(200)
+            self.send_header("Content-Type", ("text/css" if path.endswith(".css") else "text/javascript") + "; charset=utf-8")
+            self.send_header("Cache-Control", "private, no-cache")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path == "/healthz":
             self.send_json({"ok": True})
             return
@@ -181,6 +210,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/bootstrap":
             proxy_running, proxy_health = proxy_container_state()
             self.send_json({
+                "csrf": hp.csrf_token(self.session_token()),
                 "setupRequired": not has_admin(),
                 "authenticated": self.authenticated(),
                 "name": load_env().get("PROXY_NAME") or "MTProto Proxy",
@@ -189,11 +219,21 @@ class Handler(BaseHTTPRequestHandler):
                 "proxyHealth": proxy_health,
             })
             return
+        if path == "/api/limits":
+            if self.require_auth():
+                name = urllib.parse.parse_qs(self.parsed().query).get("username", [""])[0]
+                result = limits_payload(name)
+                self.send_json(result or {"error": "Ключ не найден"}, 200 if result else 404)
+            return
+        if path == "/api/diagnostics":
+            if self.require_auth():
+                self.send_json(diagnostics_snapshot(int(time.time())))
+            return
         if path == "/api/stats":
             if not self.require_auth():
                 return
             query = urllib.parse.parse_qs(self.parsed().query)
-            self.send_json(stats_payload_cached(force=query.get("fresh", ["0"])[0] == "1"))
+            self.send_json(current_snapshot())
             return
         if path == "/api/stats/live":
             if not self.require_auth():
@@ -208,43 +248,52 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/service/ping":
             if not self.require_auth():
                 return
-            ping = telegram_ping_snapshot()
-            proxy_running, proxy_health = proxy_container_state()
-            self.send_json({
-                "telegramPingMs": ping["ms"],
-                "telegramPingCheckedAt": ping["checked_at"],
-                "running": proxy_running,
-                "proxyHealth": proxy_health,
-            })
+            sample = current_snapshot()
+            self.send_json({k: sample[k] for k in (
+                "telegramPingMs", "telegramPingCheckedAt", "running", "proxyHealth",
+                "ready", "paused", "revision", "uptime", "uptimeSeconds", "sampledAt", "stale",
+            )})
             return
-        if path == "/api/stats/clients":
+        if path in ("/api/stats/clients", "/api/access", "/api/stats/series"):
             if not self.require_auth():
                 return
             query = urllib.parse.parse_qs(self.parsed().query)
+
             def value(name, default=""):
                 return query.get(name, [default])[0]
-            fields = {name: value(name) for name in ("ip", "proxy", "country", "region", "city", "provider")}
-            result = proxy_client_page(
-                value("proxy"),
-                value("group", "regular"),
-                value("page", "1"),
-                {
-                    "q": value("q"),
-                    "status": value("status", "all"),
-                    "sort": value("sort", "activeSince"),
-                    "dir": value("dir", "desc"),
-                    "fields": fields,
-                },
-            )
-            self.send_json(result)
-            return
-        if path == "/api/access":
-            if not self.require_auth():
-                return
-            query = urllib.parse.parse_qs(self.parsed().query)
-            page = safe_int(query.get("page", ["1"])[0], 1)
-            group = query.get("group", ["all"])[0]
-            self.send_json(access_payload(page=page, group=group))
+
+            def filters(prefix=""):
+                return {
+                    "page": value(prefix+"page", "1"),
+                    "q": value(prefix+"q"),
+                    "status": value(prefix+"status", "all"),
+                    "sort": value(prefix+"sort", "activeSince"),
+                    "dir": value(prefix+"dir", "desc"),
+                    "snapshotId": value("snapshotId"),
+                    "fields": {k: value(prefix+"filter_"+k) for k in FIELDS},
+                }
+
+            try:
+                if path == "/api/stats/series":
+                    days = int(value("days", "30"))
+                    points = daily_series(value("metric", "traffic"), days, "local")
+                    with db() as conn:
+                        since = conn.execute(
+                            "SELECT date(MIN(minute)*60,'unixepoch','localtime') FROM report_minutes"
+                        ).fetchone()[0]
+                    self.send_json({"points": points, "since": since})
+                elif path == "/api/stats/clients":
+                    args = filters()
+                    args["exactIp"] = value("exactIp")
+                    self.send_json(proxy_client_page(value("proxy"), value("group"), args["page"], args))
+                else:
+                    group = value("group", "all")
+                    other = filters("fav_") if group == "regular" else None
+                    self.send_json(access_payload(value("page", "1"), group, filters(), other))
+            except SnapshotChanged:
+                self.send_json({"error": "Данные изменились. Обновите результаты."}, 409)
+            except ValueError:
+                self.send_json({"error": "Проверьте параметры отчёта"}, 400)
             return
         if path == "/api/access/conflicts":
             if not self.require_auth():
@@ -282,6 +331,14 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self.send_json(connection_profiles_payload())
             return
+        if path in ("/api/backups", "/api/notifications"):
+            if self.require_auth():
+                self.send_json(ipc.request("backups" if path == "/api/backups" else "notify-status", {}))
+            return
+        if path == "/api/sessions":
+            if self.require_auth():
+                self.send_json({"sessions": auth.sessions(self.session_token())})
+            return
         if path == "/api/service/version":
             if not self.require_auth():
                 return
@@ -293,16 +350,56 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         init_db()
         path = self.parsed().path
-        data = self.body_json()
+        try:
+            self.handle_post(path)
+        except ipc.Unavailable as exc:
+            self.send_json({"error":str(exc)},503)
+        except hp.RequestError as exc:
+            self.close_connection = True
+            self.send_json({"error": str(exc)}, exc.status)
+
+    def handle_post(self, path):
+        public = path == "/api/public/connect-view"
+        internal = path == "/api/internal/traffic/flush"
+        signing_in = path in ("/api/setup", "/api/login")
+        if public:
+            hp.visit_gate.attempt()
+        elif not internal:
+            env = load_env()
+            if not signing_in and path != "/api/logout" and not self.require_auth():
+                return
+            hp.check_browser(self.headers, env.get("PANEL_DOMAIN") or env.get("SERVER_IP"), self.session_token())
+            if signing_in:
+                hp.login_gate.attempt()
+        self.connection.settimeout(12)
+        large = path.startswith("/api/connection-profiles/") or path == "/api/settings/proxy"
+        limit = 4096 if public else (2097152 if large else 65536)
+        data = {} if internal else hp.read_json(self, limit)
+        if signing_in or path == "/api/settings/admin":
+            if any(not isinstance(data.get(k, ""), str) for k in ("username","password")):
+                raise hp.RequestError(400, "Проверьте логин и пароль")
+        if path in ("/api/settings/admin", "/api/panel-cookie/reset", "/api/service/telemt/update") and not valid_session(self.session_token(), recent=True):
+            password = data.pop("currentPassword", "")
+            if not isinstance(password, str) or not password:
+                raise hp.RequestError(428, "Подтвердите пароль администратора")
+            hp.login_gate.attempt()
+            with db() as conn:
+                existing = conn.execute("SELECT password_hash FROM panel_admin WHERE id=1").fetchone()
+            if not existing or not verify_password(existing[0],password):
+                raise hp.RequestError(403, "Неверный пароль")
+            hp.login_gate.reset()
         if path == "/api/internal/traffic/flush":
             remote = self.client_address[0] if self.client_address else ""
-            expected = (load_env().get("PANEL_COOKIE_VALUE") or "").strip()
+            try:
+                expected = Path(ipc.FLUSH_KEY).read_text().strip() if ipc.RESTRICTED else ""
+            except OSError:
+                expected = ""
             supplied = (self.headers.get("X-MTProto-Panel-Token") or "").strip()
             try:
                 local_request = ipaddress.ip_address(remote).is_loopback
             except ValueError:
                 local_request = False
-            if not local_request or not expected or not hmac.compare_digest(supplied, expected):
+            if not local_request or not expected or not supplied.isascii() or not hmac.compare_digest(supplied, expected):
                 self.send_json({"error": "Доступ запрещён"}, 403)
                 return
             payload = flush_traffic_snapshot()
@@ -327,8 +424,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             username = (data.get("username") or "").strip()
             password = data.get("password") or ""
-            if len(username) < 3 or len(password) < 6:
-                self.send_json({"error": "Логин от 3 символов, пароль от 6 символов"}, 400)
+            if len(username) < 3 or len(password) < 15:
+                self.send_json({"error": "Логин от 3 символов, пароль от 15 символов"}, 400)
                 return
             try:
                 with db() as conn:
@@ -339,19 +436,19 @@ class Handler(BaseHTTPRequestHandler):
             except sqlite3.IntegrityError:
                 self.send_json({"error": "Администратор уже создан"}, 409)
                 return
-            token = create_session(1)
-            self.send_json({"ok": True, "authenticated": True}, cookie=f"{SESSION_COOKIE}={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={SESSION_TTL}")
+            hp.login_gate.reset()
+            token = create_session(1, self.headers.get("User-Agent",""))
+            self.send_json({"ok": True, "authenticated": True}, cookie=f"{SESSION_COOKIE}={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={SESSION_MAX}")
             return
         if path == "/api/login":
             username = (data.get("username") or "").strip()
             password = data.get("password") or ""
-            with db() as conn:
-                row = conn.execute("SELECT id,password_hash FROM panel_admin WHERE username=?", (username,)).fetchone()
-            if not row or not verify_password(row["password_hash"], password):
+            if not auth.authenticate(username,password):
                 self.send_json({"error": "Неверный логин или пароль"}, 401)
                 return
-            token = create_session(row["id"])
-            self.send_json({"ok": True}, cookie=f"{SESSION_COOKIE}={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={SESSION_TTL}")
+            hp.login_gate.reset()
+            token = create_session(1, self.headers.get("User-Agent",""))
+            self.send_json({"ok": True}, cookie=f"{SESSION_COOKIE}={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={SESSION_MAX}")
             return
         if path == "/api/logout":
             delete_session(self.session_token())
@@ -359,11 +456,63 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self.require_auth():
             return
+        valid_session(self.session_token(), touch=True)
+        if path in ("/api/backups/create", "/api/notifications/test"):
+            self.send_json(ipc.request("backup" if path.endswith("create") else "notify-test", {}))
+            return
+        if path in ("/api/backups/verify","/api/backups/plan"):
+            self.send_json(ipc.request(path.split("/")[-1], {"id":data.get("id")}))
+            return
+        if path == "/api/session/revoke":
+            auth.revoke_session(self.session_token(), data.get("id"))
+            self.send_json({"sessions": auth.sessions(self.session_token())})
+            return
+        if path == "/api/panel-link":
+            self.send_json({"url": auth.panel_access_url(load_env())})
+            return
+        if path == "/api/proxy-link":
+            from database import read_users
+            from telemt import user_payload
+            item = next((u for u in read_users(include_disabled=True) if u["username"] == data.get("proxy")), None)
+            if not item:
+                raise hp.RequestError(404, "Прокси не найден")
+            self.send_json({"url": user_payload(item, load_env(), include_link=True)["displayUrl"]})
+            return
+        if path == "/api/limits":
+            result = set_limits(data.get("key_id"), data.get("values"))
+            self.send_json(result, 200 if result["ok"] else 400)
+            return
+        if path == "/api/service/pause":
+            result = set_proxy_pause(data.get("paused"), data.get("revision"))
+            invalidate_stats_cache()
+            self.send_json(result, 200 if result["ok"] else 409)
+            return
+        if path == "/api/history/export":
+            chunks = export_csv(data, data.get("sort"), data.get("snapshotId"))
+            try:
+                header = next(chunks)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/csv; charset=utf-8")
+                self.send_header("Content-Disposition", 'attachment; filename="history.csv"')
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.close_connection = True
+                self.end_headers()
+                self.wfile.write(header)
+                for chunk in chunks:
+                    self.wfile.write(chunk)
+            except SnapshotChanged:
+                self.send_json({"error": "Данные изменились. Обновите результаты."}, 409)
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True
+            finally:
+                chunks.close()
+            return
         if path == "/api/session/reset":
             token = reset_panel_sessions(1)
             self.send_json(
                 {"ok": True, "activeSessions": 1},
-                cookie=f"{SESSION_COOKIE}={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={SESSION_TTL}",
+                cookie=f"{SESSION_COOKIE}={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={SESSION_MAX}",
             )
             return
         if path == "/api/panel-cookie/reset":
@@ -496,13 +645,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"ok": ok, "error": err} if not ok else {"ok": True}, 200 if ok else 400)
             return
         if path == "/api/settings/privacy":
-            retention_days = safe_int(data.get("visitorRetentionDays"), -1)
+            prior = connect_analytics_settings()
+            retention_days = safe_int(data.get("visitorRetentionDays", prior["visitorRetentionDays"]), -1)
             if retention_days not in (0, 90, 180, 365):
                 self.send_json({"error": "Выберите срок хранения из списка"}, 400)
                 return
-            raw_geo_enabled = data.get("geoLookupEnabled", True)
+            raw_geo_enabled = data.get("geoLookupEnabled", prior["geoLookupEnabled"])
             geo_enabled = raw_geo_enabled is True or str(raw_geo_enabled).strip().lower() in ("1", "true", "yes", "on")
-            raw_analytics_enabled = data.get("connectAnalyticsEnabled", True)
+            raw_analytics_enabled = data.get("connectAnalyticsEnabled", prior["connectAnalyticsEnabled"])
             analytics_enabled = raw_analytics_enabled is True or str(raw_analytics_enabled).strip().lower() in ("1", "true", "yes", "on")
             if not save_connect_analytics_settings(analytics_enabled, geo_enabled, retention_days):
                 self.send_json({"error": "Не удалось сохранить настройки аналитики"}, 400)

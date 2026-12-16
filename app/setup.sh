@@ -51,6 +51,23 @@ for required in \
     "$PACKAGE_ROOT/.dockerignore" \
     "$PACKAGE_ROOT/.env" \
     "$PACKAGE_ROOT/.gitignore" \
+    "$PACKAGE_ROOT/app/backup.py" \
+    "$PACKAGE_ROOT/app/controller.py" \
+    "$PACKAGE_ROOT/web/charts.js" \
+    "$PACKAGE_ROOT/web/connect.js" \
+    "$PACKAGE_ROOT/web/client.py" \
+    "$PACKAGE_ROOT/web/diagnostics.py" \
+    "$PACKAGE_ROOT/web/history.py" \
+    "$PACKAGE_ROOT/web/policy.py" \
+    "$PACKAGE_ROOT/web/limits.py" \
+    "$PACKAGE_ROOT/web/marketing.js" \
+    "$PACKAGE_ROOT/web/notifications.py" \
+    "$PACKAGE_ROOT/web/panel.css" \
+    "$PACKAGE_ROOT/web/panel.js" \
+    "$PACKAGE_ROOT/web/preferences.js" \
+    "$PACKAGE_ROOT/web/series.py" \
+    "$PACKAGE_ROOT/web/tables.js" \
+    "$PACKAGE_ROOT/app/filter/handshake.lua" \
     "$PACKAGE_ROOT/web/server.py" \
     "$PACKAGE_ROOT/web/control.py" \
     "$PACKAGE_ROOT/web/config.py" \
@@ -60,7 +77,7 @@ for required in \
     "$PACKAGE_ROOT/web/stats.py" \
     "$PACKAGE_ROOT/web/settings.py" \
     "$PACKAGE_ROOT/web/routes.py" \
-    "$PACKAGE_ROOT/web/server_metrics.py" \
+    "$PACKAGE_ROOT/web/metrics.py" \
     "$PACKAGE_ROOT/web/updates.py" \
     "$PACKAGE_ROOT/web/changelog.json" \
     "$PACKAGE_ROOT/web/index.html" \
@@ -408,6 +425,8 @@ updates = {
     "PANEL_COOKIE_NAME": "mtproto_" + secrets.token_hex(8),
     "PANEL_COOKIE_VALUE": secrets.token_urlsafe(32),
     "ACME_EMAIL": email,
+    "TELEGRAM_ALERT_TOKEN": "",
+    "TELEGRAM_ALERT_CHAT_ID": "",
     "PROJECT_COMMIT": os.environ.get("TELEMPROTO_COMMIT", "local-build"),
 }
 expected = {
@@ -420,7 +439,7 @@ expected = {
     "PROXY_SHOW_SERVICE_LOGO", "PROXY_BACKGROUND_ENABLED", "PROXY_BACKGROUND_URL", "PROXY_BACKGROUND_MODE",
     "PROXY_APPLY_THEME", "PROXY_THEME", "PROXY_SHOW_DISCORD_LINK", "PROXY_DISCORD_URL",
     "PROXY_SHOW_TELEGRAM_LINK", "PROXY_TELEGRAM_URL", "PROXY_PAGE_LAYOUT", "ACME_EMAIL", "WEB_PROXY_MODE",
-    "CADDY_ACME_CA", "PROJECT_COMMIT",
+    "CADDY_ACME_CA", "PROJECT_COMMIT", "TELEGRAM_ALERT_TOKEN", "TELEGRAM_ALERT_CHAT_ID",
     "MTPROTO_MASK_HOST", "MTPROTO_MASK_PORT", "PANEL_PORT", "PANEL_BIND_ADDRESS", "PANEL_COOKIE_NAME",
     "PANEL_COOKIE_VALUE",
 }
@@ -479,7 +498,7 @@ if not server.apply_runtime_config(env=server.load_env(), manage_proxy=False):
 PY
 docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" config --quiet
 docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" build --pull panel filter
-docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --no-deps panel
+docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d panel
 PANEL_READY=0
 for _ in $(seq 1 30); do
     if curl --silent --show-error --fail --max-time 2 http://127.0.0.1:9088/healthz >/dev/null 2>&1; then

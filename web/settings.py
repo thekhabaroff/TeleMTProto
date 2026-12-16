@@ -48,11 +48,11 @@ from database import (
     stat_set,
 )
 from stats import (
-    ignored_client_pairs,
     invalidate_stats_cache,
     purge_zero_traffic_clients,
     refresh_geo_cache,
     stats_payload_cached,
+    current_snapshot,
     update_seen,
 )
 from telemt import (
@@ -60,15 +60,12 @@ from telemt import (
     apply_access_rules,
     build_fake_secret,
     docker_running,
-    entry_matches_ip,
-    proxy_allowed_map,
     proxy_container_state,
     public_connect_url,
     restore_access_rules_snapshot,
     start_proxy,
     stop_proxy,
     telemt_runtime_snapshot,
-    traffic_stamps,
     user_payload,
     write_telemt_config,
 )
@@ -160,26 +157,21 @@ def set_bot_cleanup_settings(data):
     invalidate_stats_cache()
     return True, "", {"enabled": enabled, "minutes": minutes}
 
-def access_payload(page=1, group="all"):
+def access_payload(page=1, group="all", filters=None, favorite_filters=None):
+    from stats import current_snapshot
+    from history import query_history
     cleanup_enabled, cleanup_minutes = bot_cleanup_settings()
-    stats_snapshot = stats_payload_cached()
-    purge_zero_traffic_clients()
-    day_stamp, _, _ = traffic_stamps()
-    if "activeClients" in stats_snapshot:
-        active_pairs = {
-            (str(item.get("proxy") or ""), str(item.get("ip") or ""))
-            for item in stats_snapshot.get("activeClients", [])
-            if isinstance(item, dict)
-        }
-        active_pairs = {(proxy, ip) for proxy, ip in active_pairs if proxy and ip}
-    else:
-        active_by_user, _recent_by_user, _connection_counts, _user_octets = telemt_runtime_snapshot()
-        active_pairs = {(proxy, ip) for proxy, ips in active_by_user.items() for ip in ips}
-    ignored_pairs = ignored_client_pairs()
-    online_pairs = active_pairs - ignored_pairs
-    online_ips = sorted({ip for _proxy, ip in online_pairs})
-    update_seen(online_ips)
-    refresh_geo_cache(online_ips)
+    stats_snapshot = current_snapshot()
+    filters = {**(filters or {}), "group": group}
+    result = query_history(filters, filters.get("sort"), page, filters.get("snapshotId"))
+    groups = {}
+    if group == "regular" and favorite_filters is not None:
+        favorites = query_history({**favorite_filters, "group": "favorite"},
+                                  favorite_filters.get("sort"), favorite_filters.get("page", 1),
+                                  result["snapshotId"])
+        groups = {r["group"]: {k: v for k,v in r.items() if k != "items"}
+                  for r in (favorites, result)}
+        result["items"] = favorites["items"] + result["items"]
     with db() as conn:
         block_entries = conn.execute(
             "SELECT entry, 'block' mode, COALESCE(note,'') note, blocked_at, '' proxy, 'Все прокси' proxy_name FROM blocked WHERE mode='block' ORDER BY blocked_at DESC"
@@ -206,37 +198,9 @@ def access_payload(page=1, group="all"):
         zero_traffic_count = conn.execute(
             "SELECT COUNT(*) FROM proxy_clients WHERE COALESCE(traffic_bytes,0)=0"
         ).fetchone()[0]
-        history_group = "favorite" if group == "favorite" else "all"
-        history_total = safe_int(history_counts["favorites"], 0) if history_group == "favorite" else safe_int(history_counts["total"], 0)
-        page_size = 100
-        page_count = max(1, math.ceil(history_total / page_size))
-        page = min(page_count, max(1, safe_int(page, 1)))
-        favorite_filter = "WHERE MAX(COALESCE(pc.favorite,0), COALESCE(s.favorite,0))>0" if history_group == "favorite" else ""
-        history = conn.execute(
-            """
-            SELECT pc.proxy, pc.proxy proxy_name,
-                   pc.ip, COALESCE(NULLIF(s.geo,''),'—') geo,
-                   COALESCE(NULLIF(s.provider,''),'—') provider,
-                   s.geo_lat, s.geo_lon, pc.first_seen, pc.last_seen,
-                   COALESCE(pc.active_since,0) active_since,
-                   COALESCE(pc.total_seconds,0) total_seconds,
-                   COALESCE(pc.traffic_bytes,0) total_traffic,
-                   COALESCE(pc.traffic_day_bytes,0) day_traffic,
-                   COALESCE(pc.traffic_day_stamp,'') day_traffic_stamp,
-                   MAX(COALESCE(pc.favorite,0), COALESCE(s.favorite,0)) favorite
-            FROM proxy_clients pc
-            LEFT JOIN seen_ips s ON s.ip=pc.ip
-            """ + favorite_filter + """
-            ORDER BY favorite DESC, pc.last_seen DESC, pc.proxy, pc.ip
-            LIMIT ? OFFSET ?
-            """,
-            (page_size, (page - 1) * page_size),
-        ).fetchall()
-    block_set = {row["entry"] for row in block_entries}
-    allowed_by_proxy = proxy_allowed_map()
     return {
         "mode": "proxy",
-        "online": len(online_pairs),
+        "online": len(stats_snapshot.get("activeClients", [])),
         "blocked": len(block_entries),
         "allowed": len(allow_entries),
         "botCleanupEnabled": cleanup_enabled,
@@ -246,36 +210,17 @@ def access_payload(page=1, group="all"):
         "favoriteHistoryTotal": safe_int(history_counts["favorites"], 0),
         "favoriteOnline": sum(safe_int(proxy.get("favoriteOnlineCount"), 0) for proxy in stats_snapshot.get("proxies", [])),
         "regularOnline": sum(safe_int(proxy.get("regularOnlineCount"), 0) for proxy in stats_snapshot.get("proxies", [])),
-        "historyPage": page,
-        "historyPages": page_count,
-        "historyPageSize": page_size,
-        "historyGroup": history_group,
-        "historyVisibleTotal": history_total,
+        "historyPage": result["page"],
+        "historyPages": result["pages"],
+        "historyPageSize": result["pageSize"],
+        "historyGroup": group,
+        "historyVisibleTotal": result["total"],
         "entries": [],
         "blockedEntries": [dict(row) for row in block_entries],
         "allowedEntries": [dict(row) for row in allow_entries],
-        "history": [
-            {
-                "proxy": row["proxy"],
-                "proxyName": row["proxy_name"],
-                "ip": row["ip"],
-                "geo": row["geo"],
-                "provider": row["provider"],
-                "lat": row["geo_lat"],
-                "lon": row["geo_lon"],
-                "firstSeen": row["first_seen"],
-                "lastSeen": row["last_seen"],
-                "activeSince": row["active_since"],
-                "totalSeconds": row["total_seconds"],
-                "totalTraffic": row["total_traffic"],
-                "dayTraffic": row["day_traffic"] if row["day_traffic_stamp"] == day_stamp else 0,
-                "online": (row["proxy"], row["ip"]) in online_pairs,
-                "blocked": entry_matches_ip(row["ip"], block_set),
-                "allowed": entry_matches_ip(row["ip"], allowed_by_proxy.get(row["proxy"], set())),
-                "favorite": bool(row["favorite"]),
-            }
-            for row in history
-        ],
+        "history": result["items"],
+        "historyGroups": groups,
+        "snapshotId": result["snapshotId"],
     }
 
 PAGE_LAYOUT_OBJECTS = (
@@ -397,9 +342,10 @@ def load_page_layout(value):
 def settings_payload():
     env = load_env()
     primary_name = primary_username()
-    _active_by_user, _recent_by_user, active_counts, _user_octets = telemt_runtime_snapshot()
+    snapshot = current_snapshot()
+    active_counts = {p["username"]: p["online"] for p in snapshot["proxies"]}
     users = read_users(include_disabled=True)
-    proxy_running, proxy_health = proxy_container_state()
+    proxy_running, proxy_health = snapshot["running"], snapshot["proxyHealth"]
     with db() as conn:
         row = conn.execute("SELECT username FROM panel_admin WHERE id=1").fetchone()
     legacy_hide_logo = str(env.get("PROXY_HIDE_LOGO", "0") or "0").lower() in ("1", "true", "yes", "on")
@@ -412,6 +358,7 @@ def settings_payload():
         show_service_logo = "1" if not legacy_hide_logo and has_logo_url else "0"
     analytics_settings = connect_analytics_settings()
     return {
+        **{key: snapshot[key] for key in ("snapshotId", "paused", "revision", "ready", "stale", "sampledAt")},
         "domain": env.get("SERVER_IP", ""),
         "panelDomain": env.get("PANEL_DOMAIN") or env.get("SERVER_IP", ""),
         "connectDomain": env.get("CONNECT_DOMAIN") or env.get("PANEL_DOMAIN") or env.get("SERVER_IP", ""),
@@ -449,9 +396,6 @@ def settings_payload():
         "proxyHealth": proxy_health,
         "primaryUser": primary_name,
         "connectUrl": public_connect_url(env),
-        "panelCookieName": env.get("PANEL_COOKIE_NAME", ""),
-        "panelCookieValue": env.get("PANEL_COOKIE_VALUE", ""),
-        "panelAccessUrl": panel_access_url(env),
         "adminUsername": row["username"] if row else "",
         "sessionCookie": SESSION_COOKIE,
         "activeSessions": active_session_count(),
@@ -1219,8 +1163,8 @@ def update_admin_credentials(data):
         return False, "Логин должен быть от 3 символов"
     with db() as conn:
         if password:
-            if len(password) < 6:
-                return False, "Пароль должен быть от 6 символов"
+            if len(password) < 15:
+                return False, "Пароль должен быть от 15 символов"
             conn.execute(
                 "UPDATE panel_admin SET username=?, password_hash=? WHERE id=1",
                 (username, hash_password(password)),
@@ -1264,6 +1208,7 @@ def reset_panel_access_cookie():
     return settings_payload(), panel_access_cookie_header(env), ""
 
 def apply_users_runtime():
+    invalidate_stats_cache()
     if read_users(include_disabled=True):
         if not apply_runtime_config(update_nginx=False, manage_proxy=False):
             return False, "Не удалось записать конфигурацию telemt"
@@ -1279,6 +1224,7 @@ def delete_proxy_records(conn, username):
         "proxy_allowed",
         "proxy_clients",
         "proxy_client_traffic_daily",
+        "proxy_key_traffic_daily",
         "proxy_client_online_daily",
         "ignored_clients",
     ):
@@ -1324,6 +1270,7 @@ def add_or_update_user(data, existing=None):
                 "proxy_allowed",
                 "proxy_clients",
                 "proxy_client_traffic_daily",
+                "proxy_key_traffic_daily",
                 "proxy_client_online_daily",
                 "ignored_clients",
             ):

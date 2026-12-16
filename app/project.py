@@ -134,9 +134,15 @@ def safe_extract(archive: Path, output: Path, sha: str) -> None:
         "app/proxy.py", "app/project.py", "app/policy.py",
         "app/filter/Dockerfile", "app/filter/entrypoint.sh",
         "app/filter/prepare.sh", "app/filter/profile.lua", "app/filter/handshake.lua",
-        "web/connect.sh", "web/page.sh", "web/server.py", "web/control.py",
+        "web/connect.sh", "web/page.sh", "app/backup.py", "app/controller.py", "web/charts.js",
+        "web/connect.js", "web/client.py", "web/diagnostics.py",
+        "web/history.py", "web/policy.py", "web/limits.py",
+        "web/marketing.js", "web/notifications.py", "web/panel.css",
+        "web/panel.js", "web/preferences.js", "web/series.py",
+        "web/tables.js",
+        "web/server.py", "web/control.py",
         "web/config.py", "web/database.py", "web/auth.py", "web/telemt.py",
-        "web/stats.py", "web/settings.py", "web/routes.py", "web/server_metrics.py", "web/updates.py",
+        "web/stats.py", "web/settings.py", "web/routes.py", "web/metrics.py", "web/updates.py",
         "web/changelog.json", "web/index.html", "web/cover.html", "telemt/config.toml",
     ))
     missing = [str(path.relative_to(output)) for path in required if not path.is_file()]

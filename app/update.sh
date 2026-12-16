@@ -70,11 +70,17 @@ fi
 for rel in \
     .dockerignore .gitignore compose.yaml Dockerfile install.sh version \
     app/Caddyfile app/mtproto.sh app/project.py app/setup.sh app/update.sh app/caddy.sh app/proxy.py app/policy.py \
+    app/backup.py app/controller.py web/charts.js \
+    web/connect.js web/client.py web/diagnostics.py \
+    web/history.py web/policy.py web/limits.py \
+    web/marketing.js web/notifications.py web/panel.css \
+    web/panel.js web/preferences.js web/series.py \
+    web/tables.js \
     web/server.py web/control.py web/config.py web/database.py web/auth.py web/telemt.py web/stats.py \
-    web/settings.py web/routes.py web/server_metrics.py web/updates.py web/changelog.json web/index.html web/cover.html web/connect.sh web/page.sh \
+    web/settings.py web/routes.py web/metrics.py web/updates.py web/changelog.json web/index.html web/cover.html web/connect.sh web/page.sh \
     telemt/config.toml data/.gitkeep backups/.gitkeep \
     app/filter/Dockerfile app/filter/entrypoint.sh app/filter/prepare.sh \
-    app/filter/profile.lua; do
+    app/filter/profile.lua app/filter/handshake.lua; do
     source="$PACKAGE_ROOT/$rel"
     [[ -f "$source" && ! -L "$source" ]] || {
         echo "В пакете не найден безопасный обязательный файл: $rel" >&2
@@ -146,6 +152,19 @@ fi
 }
 
 # Only migrate containers that belong to this exact Compose installation.
+OLD_CONTROLLER_RUNNING=0
+controller_owned() {
+    local labels
+    labels="$(docker container inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}|{{ index .Config.Labels "com.docker.compose.service" }}|{{ index .Config.Labels "com.docker.compose.project.working_dir" }}' controller 2>/dev/null)" || return 1
+    [[ "$labels" == "mtproto|controller|$BASE_DIR" ]]
+}
+if docker container inspect controller >/dev/null 2>&1; then
+    controller_owned || { echo "Имя controller занято другим проектом." >&2; exit 1; }
+    if [[ "$(docker container inspect --format '{{.State.Running}}' controller)" == true ]]; then
+        OLD_CONTROLLER_RUNNING=1
+    fi
+fi
+
 for candidate in telemtproto mtproto-panel; do
     if docker container inspect "$candidate" >/dev/null 2>&1; then
         candidate_project="$(docker container inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' "$candidate" 2>/dev/null || true)"
@@ -189,7 +208,7 @@ OLD_PANEL_TAG_IMAGE="$(docker image inspect --format '{{.Id}}' telemtproto:lates
 if [[ -n "$OLD_PANEL_TAG_IMAGE" ]]; then
     OLD_PANEL_TAG_PRESENT=1
     panel_tag_title="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.title"}}' telemtproto:latest 2>/dev/null || true)"
-    if [[ "$OLD_PANEL_TAG_IMAGE" != "$OLD_PANEL_IMAGE" && "$panel_tag_title" != "TeleMTProto panel" ]]; then
+    if [[ "$OLD_PANEL_TAG_IMAGE" != "$OLD_PANEL_IMAGE" && "$panel_tag_title" != "TeleMTProto panel" && "$panel_tag_title" != "TeleMTProto" ]]; then
         echo "Образ telemtproto:latest уже принадлежит другой сборке. Освободите имя или переименуйте образ; установка не изменена." >&2
         exit 1
     fi
@@ -255,6 +274,16 @@ for host_file in /etc/modules-load.d/telemtproto_filter.conf /etc/sysctl.d/90-te
     fi
 done
 
+[[ ! -L "$BASE_DIR/backups" && ! -L "$BASE_DIR/backups/.lock" ]] || exit 1
+install -d -m 0700 "$BASE_DIR/backups"
+exec 9>>"$BASE_DIR/backups/.lock"
+if ! flock -n 9 || [[ -e "$BASE_DIR/backups/.restore" ]]; then
+    echo "Выполняется резервирование или требуется завершить откат." >&2
+    exit 1
+fi
+if [[ -f "$BASE_DIR/telemt/mtproto.db" && -f "$BASE_DIR/app/backup.py" ]]; then
+    python3 "$BASE_DIR/app/backup.py" pre-update
+fi
 install -d -m 0700 "$BACKUP_DIR" "$BACKUP_DIR/legacy-root" "$BACKUP_DIR/caddy-data" "$BACKUP_DIR/caddy-config" "$BACKUP_DIR/telemt"
 cp -p -- "$BASE_DIR/.env" "$BACKUP_DIR/.env"
 chmod 0600 "$BACKUP_DIR/.env"
@@ -270,6 +299,16 @@ OLD_TELEMT_RUNNING=0
 OLD_MEKO_RUNNING=0
 [[ "$(docker container inspect --format '{{.State.Running}}' telemt 2>/dev/null || true)" == true ]] && OLD_TELEMT_RUNNING=1
 [[ "$(docker container inspect --format '{{.State.Running}}' mtproto-meko 2>/dev/null || true)" == true ]] && OLD_MEKO_RUNNING=1
+# A mutable local tag may have moved since the running container was created.
+if (( OLD_TELEMT_RUNNING )); then
+    current_id="$(docker container inspect --format '{{.Image}}' telemt)"
+    current_ref="$(docker container inspect --format '{{.Config.Image}}' telemt)"
+    configured_ref="$(docker compose --env-file "$BASE_DIR/.env" -f "$PACKAGE_ROOT/compose.yaml" config --images telemt)"
+    if [[ "$current_ref" != "$configured_ref" || "$(docker image inspect --format '{{.Id}}' "$configured_ref")" != "$current_id" ]]; then
+        echo "Образ Telemt изменился вне панели. Сначала согласуйте тег и работающий образ." >&2
+        exit 1
+    fi
+fi
 if [[ -n "$OLD_MASK_CONTAINER" ]]; then
     OLD_CADDY_DATA_VOLUME="$(docker container inspect --format '{{range .Mounts}}{{if or (eq .Destination "/data") (eq .Destination "/data/caddy")}}{{.Name}}{{end}}{{end}}' "$OLD_MASK_CONTAINER" 2>/dev/null || true)"
     OLD_CADDY_CONFIG_VOLUME="$(docker container inspect --format '{{range .Mounts}}{{if or (eq .Destination "/config") (eq .Destination "/config/caddy")}}{{.Name}}{{end}}{{end}}' "$OLD_MASK_CONTAINER" 2>/dev/null || true)"
@@ -317,6 +356,12 @@ rollback() {
         set +e
         echo "Проверка новой структуры не прошла; возвращаю прежнее состояние. Резервная копия: $BACKUP_DIR" >&2
 
+        if controller_owned; then
+            docker stop --time 20 controller >/dev/null || rollback_failed=1
+            if (( ! OLD_CONTROLLER_RUNNING )); then
+                docker rm controller >/dev/null || rollback_failed=1
+            fi
+        fi
         for name in caddy mtproto-mask filter mtproto-filter mtproto-meko telemt telemtproto mtproto-panel; do
             if docker container inspect "$name" >/dev/null 2>&1; then
                 docker stop --time 15 "$name" >/dev/null 2>&1 || rollback_failed=1
@@ -425,6 +470,7 @@ PY
             local service
             local -a restore_services=()
             (( OLD_TELEMT_RUNNING )) && restore_services+=(telemt)
+            (( OLD_CONTROLLER_RUNNING )) && restore_services+=(controller)
             (( OLD_PANEL_RUNNING )) && restore_services+=(panel)
             (( OLD_FILTER_RUNNING )) && [[ -n "$OLD_FILTER_SERVICE" ]] && restore_services+=("$OLD_FILTER_SERVICE")
             (( OLD_MEKO_RUNNING )) && restore_services+=(mtproto-meko)
@@ -508,6 +554,9 @@ docker compose --env-file "$BASE_DIR/.env" -f "$PACKAGE_ROOT/compose.yaml" build
 MUTATION_STARTED=1
 if (( OLD_PANEL_RUNNING )); then
     docker stop --time 20 "$OLD_PANEL_CONTAINER" >/dev/null
+fi
+if (( OLD_CONTROLLER_RUNNING )); then
+    docker stop --time 20 controller >/dev/null
 fi
 
 echo "Сохраняю SQLite и переношу рабочую копию в telemt/..."
@@ -675,7 +724,7 @@ docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" pull mtpr
 docker image tag "telemtproto:candidate-$STAMP" telemtproto:latest
 
 echo "Запускаю панель и Telemt; Caddy включу после проверки Telemt."
-docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --no-build --no-deps panel
+docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --no-build panel
 PANEL_PORT="$(python3 - "$BASE_DIR/.env" <<'PY'
 from pathlib import Path
 import shlex, sys
@@ -704,7 +753,8 @@ if (( ! panel_ready )); then
     false
 fi
 
-docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --force-recreate telemt
+
+docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --pull never --force-recreate telemt
 telemt_ready=0
 for _ in $(seq 1 100); do
     if [[ "$(docker container inspect --format '{{.State.Health.Status}}' telemt 2>/dev/null || true)" == healthy ]]; then
@@ -842,6 +892,11 @@ panel_code="$(curl --silent --show-error --fail --max-time 8 \
 [[ "$panel_code" == 200 ]]
 grep -qi '<title>MTProto Proxy</title>' "$panel_body"
 
+docker exec controller python3 -c 'import control,sys; sys.exit(0 if control.verify_runtime() else 1)' || {
+    echo "Не подтверждены готовность Telemt, состояния ключей и доступ к панели." >&2
+    false
+}
+
 if [[ -L /var/www/html || ( -e /var/www/html && ! -d /var/www/html ) ]]; then
     echo "Не удалось безопасно обновить SpeedCheck: /var/www/html не является обычным каталогом." >&2
     exit 1
@@ -887,7 +942,7 @@ fi
 if [[ -d "$BASE_DIR/data/caddy-config" ]]; then
     mv -- "$BASE_DIR/data/caddy-config" "$BACKUP_DIR/legacy-root/data-caddy-config"
 fi
-chmod 0700 "$BASE_DIR/backups" "$BASE_DIR/data" "$BASE_DIR/data/caddy" "$BASE_DIR/data/caddy/config" "$BASE_DIR/telemt"
+chmod 0700 "$BASE_DIR/backups" "$BASE_DIR/data" "$BASE_DIR/data/caddy" "$BASE_DIR/data/caddy/config"
 
 COMMITTED=1
 trap - ERR INT TERM HUP

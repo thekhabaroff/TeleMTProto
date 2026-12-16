@@ -36,7 +36,8 @@ def prepare_database_layout():
     """Copy the existing SQLite database into telemt/ before opening the panel."""
     BASE_DIR.mkdir(parents=True, exist_ok=True)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    os.chmod(DATA_DIR, 0o700)
+    if not os.getenv("MTPROTO_PANEL_CONTAINER") and not os.getenv("MTPROTO_CONTROLLER") and not (DATA_DIR.stat().st_mode & 0o1000):
+        os.chmod(DATA_DIR, 0o700)
     if DB_FILE.exists():
         if DB_FILE.is_symlink() or not DB_FILE.is_file():
             raise RuntimeError("Canonical MTProto database is not a regular file")
@@ -91,13 +92,15 @@ def finalize_database_layout():
             raise RuntimeError("Canonical MTProto database failed quick_check")
     finally:
         check.close()
-    os.chmod(DATA_DIR, 0o700)
+    if not os.getenv("MTPROTO_PANEL_CONTAINER") and not os.getenv("MTPROTO_CONTROLLER") and not (DATA_DIR.stat().st_mode & 0o1000):
+        os.chmod(DATA_DIR, 0o700)
     os.chmod(DB_FILE, 0o600)
 
 @contextmanager
 def db():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    os.chmod(DATA_DIR, 0o700)
+    if not os.getenv("MTPROTO_PANEL_CONTAINER") and not os.getenv("MTPROTO_CONTROLLER") and not (DATA_DIR.stat().st_mode & 0o1000):
+        os.chmod(DATA_DIR, 0o700)
     conn = sqlite3.connect(DB_FILE, timeout=5)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout=5000")
@@ -134,11 +137,11 @@ def read_users(include_disabled=True):
     with db() as conn:
         if include_disabled:
             rows = conn.execute(
-                "SELECT username, secret, note, enabled, access_mode, created_at, updated_at FROM mt_users ORDER BY created_at, username"
+                "SELECT username, secret, note, enabled, access_mode, created_at, updated_at, key_id, limits_json FROM mt_users ORDER BY created_at, username"
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT username, secret, note, enabled, access_mode, created_at, updated_at FROM mt_users WHERE enabled=1 ORDER BY created_at, username"
+                "SELECT username, secret, note, enabled, access_mode, created_at, updated_at, key_id, limits_json FROM mt_users WHERE enabled=1 ORDER BY created_at, username"
             ).fetchall()
     return [dict(row) for row in rows]
 
@@ -164,6 +167,7 @@ def primary_user():
 
 def _init_db_schema():
     with db() as conn:
+        existing = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stats'").fetchone()
         conn.executescript(
             """
             PRAGMA journal_mode=WAL;
@@ -279,6 +283,13 @@ def _init_db_schema():
                 seconds INTEGER DEFAULT 0,
                 PRIMARY KEY (proxy, ip, day)
             );
+            CREATE TABLE IF NOT EXISTS report_minutes (
+                minute INTEGER PRIMARY KEY,
+                traffic INTEGER CHECK(traffic>=0),
+                online INTEGER CHECK(online>=0)
+            );
+            CREATE INDEX IF NOT EXISTS idx_history_recent ON proxy_clients(last_seen DESC,proxy,ip);
+            CREATE INDEX IF NOT EXISTS idx_history_proxy_recent ON proxy_clients(proxy,last_seen DESC,ip);
             CREATE TABLE IF NOT EXISTS ignored_clients (
                 proxy TEXT NOT NULL,
                 ip TEXT NOT NULL,
@@ -303,6 +314,8 @@ def _init_db_schema():
             );
             """
         )
+        from auth import prepare_sessions
+        prepare_sessions(conn)
         try:
             conn.execute("SELECT note FROM blocked LIMIT 1")
         except sqlite3.OperationalError:
@@ -371,6 +384,32 @@ def _init_db_schema():
             )
             """
         )
+        conn.execute("""CREATE TABLE IF NOT EXISTS proxy_key_traffic_daily (
+            proxy TEXT NOT NULL, day TEXT NOT NULL, bytes INTEGER NOT NULL,
+            PRIMARY KEY(proxy,day))""")
+        if not conn.execute("SELECT 1 FROM stats WHERE key='key_traffic_migrated'").fetchone():
+            conn.execute("""INSERT OR IGNORE INTO proxy_key_traffic_daily
+                SELECT proxy,day,SUM(bytes) FROM proxy_client_traffic_daily GROUP BY proxy,day""")
+            conn.execute("""INSERT OR IGNORE INTO proxy_key_traffic_daily
+                SELECT proxy,'',MAX(0,SUM(traffic_bytes)-COALESCE(
+                  (SELECT SUM(bytes) FROM proxy_key_traffic_daily t WHERE t.proxy=c.proxy),0))
+                FROM proxy_clients c GROUP BY proxy""")
+            conn.execute("INSERT INTO stats VALUES('key_traffic_migrated','1')")
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(mt_users)")}
+        if "key_id" not in columns:
+            conn.execute("ALTER TABLE mt_users ADD COLUMN key_id TEXT")
+        if "limits_json" not in columns:
+            conn.execute("ALTER TABLE mt_users ADD COLUMN limits_json TEXT NOT NULL DEFAULT '{}'")
+        conn.execute("UPDATE mt_users SET key_id=lower(hex(randomblob(16))) WHERE key_id IS NULL")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_mt_key_id ON mt_users(key_id)")
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS assign_key_id AFTER INSERT ON mt_users
+            WHEN NEW.key_id IS NULL BEGIN
+                UPDATE mt_users SET key_id=lower(hex(randomblob(16))) WHERE username=NEW.username;
+            END""")
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS immutable_key_id BEFORE UPDATE OF key_id ON mt_users
+            WHEN OLD.key_id IS NOT NULL AND NEW.key_id IS NOT OLD.key_id BEGIN
+                SELECT RAISE(ABORT, 'key_id is immutable');
+            END""")
         row = conn.execute("SELECT COUNT(*) value FROM mt_users").fetchone()
         if not row or int(row["value"] or 0) == 0:
             env = load_env()
@@ -400,6 +439,9 @@ def _init_db_schema():
                     )
             conn.execute("DELETE FROM blocked WHERE mode='allow'")
             conn.execute("INSERT OR REPLACE INTO stats(key,value) VALUES('proxy_access_v1','1')")
+        # Prior releases opted existing databases in unless explicitly disabled.
+        for key in ("connect_analytics_enabled", "connect_geo_lookup_enabled"):
+            conn.execute("INSERT OR IGNORE INTO stats(key,value) VALUES(?,?)", (key, "1" if existing else "0"))
         provider = conn.execute("SELECT value FROM stats WHERE key='geo_provider'").fetchone()
         if not provider or provider["value"] != "ipinfo_plain_v2":
             conn.execute("UPDATE seen_ips SET geo='', geo_lat=NULL, geo_lon=NULL, geo_ts=0")
@@ -473,8 +515,8 @@ def stat_set(key, value):
         )
 
 def connect_analytics_settings():
-    analytics_enabled = str(stat_get("connect_analytics_enabled", "1") or "1").lower() in ("1", "true", "yes", "on")
-    geo_enabled = str(stat_get("connect_geo_lookup_enabled", "1") or "1").lower() in ("1", "true", "yes", "on")
+    analytics_enabled = str(stat_get("connect_analytics_enabled", "0") or "0").lower() in ("1", "true", "yes", "on")
+    geo_enabled = str(stat_get("connect_geo_lookup_enabled", "0") or "0").lower() in ("1", "true", "yes", "on")
     retention_days = safe_int(stat_get("connect_visitor_retention_days", "0"), 0)
     if retention_days not in (0, 90, 180, 365):
         retention_days = 0
@@ -504,6 +546,8 @@ def cleanup_connect_analytics(now=None):
     return max(0, safe_int(removed, 0))
 
 def record_connect_visit(visitor_id):
+    if not connect_analytics_settings()["connectAnalyticsEnabled"]:
+        return
     now = int(time.time())
     cleanup_connect_analytics(now)
     with db() as conn:

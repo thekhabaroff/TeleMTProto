@@ -263,6 +263,7 @@ from settings import (
     valid_client_ip,
 )
 
+from database import cleanup_connect_analytics
 from routes import HTML_PAGE, Handler
 
 logger = logging.getLogger(__name__)
@@ -271,9 +272,11 @@ def stats_collector_loop():
     while True:
         try:
             init_db()
+            with db() as conn:
+                conn.execute("DELETE FROM panel_sessions WHERE expires_at<=?", (int(time.time()),))
             expire_connection_profile_schedule()
-            purge_zero_traffic_clients()
-            stats_payload_cached()
+            cleanup_connect_analytics()
+            stats_payload_cached(force=True)
         except Exception:
             logger.exception("Background statistics collection failed")
         time.sleep(STATS_BACKGROUND_INTERVAL)

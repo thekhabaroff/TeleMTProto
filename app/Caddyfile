@@ -16,6 +16,7 @@
     }
     header X-Robots-Tag "noindex, nofollow, noarchive, nosnippet, noimageindex"
     route {
+        respond /api/internal/* 404
         @public_panel path /connect /api/public/connect-view /healthz
         @valid_login {
             path /auth/login

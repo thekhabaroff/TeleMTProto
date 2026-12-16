@@ -1,5 +1,7 @@
 """Panel and Telemt release metadata and update operations."""
 import hashlib
+import os
+import sys
 import json
 import re
 import threading
@@ -159,17 +161,12 @@ def telemt_binary_version(image_ref, image_id="", force=False):
     image_ref = str(image_ref or "").strip()
     if not image_ref:
         return "", ""
-    cache_key = "telemt_binary_version_" + (short_digest(image_id) or re.sub(r"[^A-Za-z0-9_.-]+", "_", image_ref)[-80:])
-    cached = stat_get(cache_key)
-    if cached and not force:
-        return cached, ""
-    result = run_cmd(["docker", "run", "--rm", "--entrypoint", "/app/telemt", image_ref, "--version"], timeout=25)
-    output = (result.stdout or result.stderr or "").strip()
-    version = clean_telemt_version(output)
+    result = run_cmd(["docker", "exec", "telemt", "/app/telemt", "--version"], timeout=5)
+    version = clean_telemt_version(result.stdout or result.stderr)
     if result.returncode == 0 and version:
-        stat_set(cache_key, version)
         return version, ""
-    return "", output or "Не удалось получить версию telemt"
+    return "", "Не удалось получить версию Telemt"
+
 
 def registry_bearer_token(auth_header, timeout=7):
     match = re.search(r"Bearer\s+(.+)", auth_header or "", re.I)
@@ -297,9 +294,9 @@ def telemt_current_metadata():
         image_id = parts[1] if len(parts) > 1 else ""
         running = (parts[2].lower() == "true") if len(parts) > 2 else False
         started_at = parts[3] if len(parts) > 3 else ""
-    repo_digest, local_image_id = docker_image_local_digest(image)
-    image_id = repo_digest or image_id or local_image_id
-    binary_version, version_error = telemt_binary_version(image, image_id)
+    _, local_image_id = docker_image_local_digest(image)
+    repo_digest, _ = docker_image_local_digest(image_id)
+    binary_version, version_error = telemt_binary_version(image_id, image_id)
     version = binary_version or tag
     digest_version = f"{tag} @ {short_digest(image_id)}" if image_id else tag
     return {
@@ -310,6 +307,9 @@ def telemt_current_metadata():
         "tag": tag,
         "image": image,
         "imageId": image_id,
+        "running_id": image_id if running else "",
+        "local_tag_id": local_image_id,
+        "checked_at": int(time.time()),
         "repoDigest": repo_digest,
         "shortImage": short_digest(image_id),
         "running": running,
@@ -334,7 +334,7 @@ def telemt_payload(force=False):
     latest_digest, remote_error = telemt_remote_metadata(current, force=force)
     latest_release, release_error = github_latest_release("telemt/telemt", "telemt_latest_release", force=force)
     latest_version = latest_release.get("version") or current.get("version") or current["tag"]
-    local_digest = current.get("repoDigest") or current.get("imageId") or ""
+    local_digest = current.get("repoDigest") or ""
     update_available = bool(latest_digest and local_digest and short_digest(latest_digest) != short_digest(local_digest))
     if not update_available and latest_version and current.get("binaryVersion"):
         update_available = version_key(latest_version) > version_key(current["binaryVersion"])
@@ -386,57 +386,127 @@ def telemt_payload(force=False):
     }
 
 def public_mtproto_version():
-    current = telemt_current_metadata()
-    return current.get("binaryVersion") or clean_telemt_version(current.get("version")) or "—"
+    # The unauthenticated page bootstraps the panel version and must not query Docker.
+    return PANEL_VERSION
+
+
+_SHA = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})")
+_cache = {}
+_version_lock = threading.Lock()
+
+
+def _master_release():
+    if str(BASE_DIR / "app") not in sys.path:
+        sys.path.insert(0, str(BASE_DIR / "app"))
+    try:
+        import project
+    except ImportError:
+        from app import project
+    def read(url):
+        request = urllib.request.Request(url, headers={"User-Agent": project.USER_AGENT})
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.read(65536)
+    try:
+        commit = json.loads(read(project.API_URL))["sha"]
+        if not isinstance(commit, str) or not _SHA.fullmatch(commit):
+            return None
+        version = read(f"https://raw.githubusercontent.com/{project.OWNER}/{project.REPO}/{commit}/version").decode().strip()
+        if re.fullmatch(r"[0-9]+(?:[.][0-9]+){1,3}", version):
+            return version, commit
+    except (OSError, KeyError, TypeError, ValueError):
+        pass
+    return None
+
+
+def panel_metadata(commit, remote):
+    local = not _SHA.fullmatch(commit)
+    latest, sha = remote or ("", "")
+    changed = bool(sha and not local and commit != sha)
+    if local:
+        status = "local"
+    elif not remote:
+        status = "unknown"
+    elif version_key(latest) > version_key(PANEL_VERSION):
+        status = "available"
+    elif changed:
+        status = "source_changed"
+    else:
+        status = "current"
+    return dict(version=PANEL_VERSION, currentVersion=PANEL_VERSION,
+                latestVersion=latest or PANEL_VERSION, commit=commit if not local else "",
+                latestCommit=sha, source_changed=changed, update_state=status,
+                updateAvailable=status in ("available", "source_changed"),
+                updating=False, manualUpdate=True, updateCommand="sudo mtproto update",
+                releases=release_history(PANEL_VERSION, latest), checked_at=int(time.time()))
+
+
+def _component(name):
+    result = run_cmd(["docker", "container", "inspect", name, "--format",
+                      "{{.Config.Image}}|{{.Image}}|{{.State.Running}}"], timeout=5)
+    item = dict(running=False, running_id="", local_tag_id="", checked_at=int(time.time()))
+    if result.returncode or result.stdout.count("|") != 2:
+        return item
+    image, identifier, status = result.stdout.strip().split("|")
+    _, tag_id = docker_image_local_digest(image)
+    label = run_cmd(["docker", "image", "inspect", identifier, "--format",
+                     '{{index .Config.Labels "org.opencontainers.image.version"}}'], timeout=5)
+    version = label.stdout.strip() if not label.returncode else ""
+    return dict(item, image=image, running=status == "true", running_id=identifier if status == "true" else "",
+                local_tag_id=tag_id, version="" if version == "<no value>" else version)
+
+
+def component_versions(refresh=False):
+    with _version_lock:
+        if not refresh and time.monotonic() < _cache.get("until", 0):
+            return _cache["result"]
+        commit = load_env().get("PROJECT_COMMIT", "")
+        result = dict(panel=panel_metadata(commit, _master_release()),
+                      telemt=telemt_current_metadata(), caddy=_component("caddy"), filter=_component("filter"))
+        _cache.update(until=time.monotonic() + 300, result=result)
+        return result
+
 
 def version_payload(force=False):
-    runtime = telemt_payload(force=force)
-    panel_notes = ["Обновления панели устанавливаются вручную из пакета проекта."]
-    panel_release = {
-        "version": PANEL_VERSION,
-        "added": [],
-        "changed": panel_notes,
-        "fixed": [],
-    }
-    panel = {
-        "version": PANEL_VERSION,
-        "currentVersion": PANEL_VERSION,
-        "latestVersion": PANEL_VERSION,
-        "updateAvailable": False,
-        "updating": False,
-        "manualUpdate": True,
-        "updateCommand": "sudo /opt/mtproto/app/update.sh <каталог-пакета>",
-        "error": "",
-        "currentRelease": {**panel_release, "status": "current"},
-        "latestRelease": {**panel_release, "status": "current"},
-        "releases": [{**panel_release, "status": "current"}],
-    }
-    return {**runtime, "panel": panel, "telemt": runtime}
+    if os.getenv("MTPROTO_PANEL_CONTAINER") == "1":
+        import client
+        result = client.request("versions", {"refresh": force})
+    else:
+        result = component_versions(force)
+    runtime = dict(result["telemt"], updating=bool(TELEMT_UPDATE_STATUS.get("running")),
+                   step=TELEMT_UPDATE_STATUS.get("step", ""), error=TELEMT_UPDATE_STATUS.get("error", ""))
+    return {**runtime, **result, "telemt": runtime}
+
 
 def update_service():
-    return False, (
-        "Автоматическое обновление панели отключено. "
-        "Обновите её локальным пакетом командой: "
-        "sudo /opt/mtproto/app/update.sh <каталог-пакета>"
-    )
+    return False, "Для обновления панели выполните sudo mtproto update"
+
 
 def update_telemt_worker():
     try:
-        mtproto_control.backup_state("telemt-update")
+        saved = mtproto_control.backup_state("telemt-update")
+        if isinstance(saved, dict) and (saved.get("missing") or not saved.get("valid")):
+            raise RuntimeError("Резервная копия неполная. Обновление отменено.")
+        TELEMT_UPDATE_STATUS["step"] = "Копия создана"
         result = mtproto_control.update_telemt()
         if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "Не удалось обновить Telemt").strip()
-            raise RuntimeError(detail[-1200:])
+            detail = "Не удалось обновить Telemt. Проверьте состояние сервиса."
+            if result.stderr in ("Новый образ не запущен. Ошибка отката Telemt.",
+                                  "Новый образ не запущен. Откат Telemt проверен."):
+                detail = result.stderr
+            raise RuntimeError(detail)
         stat_set("telemt_latest_ts", "0")
         stat_set("telemt_latest_release_ts", "0")
-        TELEMT_UPDATE_STATUS.update({"running": False, "error": "", "updated_at": int(time.time())})
+        TELEMT_UPDATE_STATUS.update({"running": False, "step": "Запуск проверен", "error": "", "updated_at": int(time.time())})
     except Exception as exc:
-        TELEMT_UPDATE_STATUS.update({"running": False, "error": str(exc), "updated_at": int(time.time())})
+        TELEMT_UPDATE_STATUS.update({"running": False, "error": str(exc) if isinstance(exc,RuntimeError) else "Сбой обновления Telemt", "updated_at": int(time.time())})
 
 def update_telemt_service():
+    import limits
+    if limits.has_active_limits():
+        return False, "Активны лимиты ключей. Для смены версии требуется отдельная проверка совместимости."
     with TELEMT_UPDATE_LOCK:
         if TELEMT_UPDATE_STATUS.get("running"):
             return True, "Обновление Telemt уже выполняется"
-        TELEMT_UPDATE_STATUS.update({"running": True, "error": "", "updated_at": int(time.time())})
+        TELEMT_UPDATE_STATUS.update({"running": True, "step": "Запрос принят", "error": "", "updated_at": int(time.time())})
         threading.Thread(target=update_telemt_worker, daemon=True).start()
     return True, ""

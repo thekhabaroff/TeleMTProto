@@ -1,7 +1,12 @@
 """Telemt configuration, access rules, process, and runtime metrics."""
 import datetime as dt
 import hashlib
+import fcntl
+import limits
+import client as ipc
+from contextlib import contextmanager
 import ipaddress
+import os
 import json
 import logging
 import re
@@ -10,6 +15,7 @@ import threading
 import time
 import tomllib
 import mtproto_control
+from series import record_sample
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -136,8 +142,33 @@ def direct_tme_url(domain, port, fake):
 def display_connect_url(domain, port, fake):
     return direct_tg_url(domain, port, fake)
 
+def pause_state():
+    with db() as conn:
+        row = conn.execute("SELECT value FROM stats WHERE key='proxy_pause'").fetchone()
+    return json.loads(row["value"]) if row else {"paused": False, "revision": "0"}
+
+
+@contextmanager
+def configuration_lock():
+    # Synchronize panel requests and CLI running in different processes.
+    folder = BASE_DIR / "telemt"
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / ".config.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def write_telemt_config(env):
+    with configuration_lock():
+        _write_config(env, pause_state()["paused"])
+
+
+def _write_config(env, paused, change=None):
+    if ipc.RESTRICTED:
+        return ipc.request("config", {"paused": paused, "change": change})
     users = read_users(include_disabled=True)
+    if paused:
+        users = [dict(user, enabled=False) for user in users]
     enabled_users = [user for user in users if user.get("enabled")]
     disabled_users = [user for user in users if not user.get("enabled")]
     domain = env.get("SERVER_IP") or ""
@@ -198,6 +229,7 @@ ip = "{bind6}"
 port = {bind_port}
 
 [server.api]
+read_only = true
 listen = "127.0.0.1:9091"
 whitelist = ["127.0.0.1/32", "::1/128"]
 
@@ -226,12 +258,12 @@ mask_proxy_protocol = 0
 [access.user_source_deny]
 {access_denied}
 """
+    config_text += limits.config_sections(users, change)
     tomllib.loads(config_text)
     compose_path = BASE_DIR / "compose.yaml"
     assert_existing_compose(compose_path)
     config_path = telemt_dir / "config.toml"
-    atomic_write_file(config_path, config_text, 0o600)
-    run_cmd(["chown", "-R", "65532:65532", str(telemt_dir)], timeout=5)
+    atomic_write_file(config_path, config_text, 0o640, owner=(65532, 10001) if os.geteuid() == 0 else None)
 
 
 def docker_running():
@@ -495,14 +527,17 @@ def telemt_users_api():
             payload = json.loads(response.read().decode("utf-8", "ignore"))
     except Exception:
         _record_telemt_source_status("users", False, "request_failed")
-        return []
+        return None
     if not isinstance(payload, dict) or not payload.get("ok"):
         _record_telemt_source_status("users", False, "invalid_response")
-        return []
+        return None
     users = payload.get("data")
-    if not isinstance(users, list):
+    if not isinstance(users, list) or not all(
+        isinstance(row, dict) and row.get("username") and isinstance(row.get("active_unique_ips_list"), list)
+        for row in users
+    ):
         _record_telemt_source_status("users", False, "invalid_response")
-        return []
+        return None
     _record_telemt_source_status("users", True)
     return users
 
@@ -511,7 +546,10 @@ def telemt_runtime_snapshot():
     recent_by_user = {}
     connection_counts = {}
     total_octets = {}
-    for item in telemt_users_api():
+    users = telemt_users_api()
+    if users is None:
+        return None, None, None, None
+    for item in users:
         if not isinstance(item, dict):
             continue
         username = str(item.get("username") or "").strip()
@@ -522,7 +560,8 @@ def telemt_runtime_snapshot():
         active_by_user[username] = set(active)
         recent_by_user[username] = set(active) | set(recent)
         connection_counts[username] = safe_int(item.get("current_connections"), len(active))
-        total_octets[username] = safe_int(item.get("total_octets"), 0)
+        if isinstance(item.get("total_octets"), int) and item["total_octets"] >= 0:
+            total_octets[username] = item["total_octets"]
     return active_by_user, recent_by_user, connection_counts, total_octets
 
 def stable_telemt_runtime_snapshot():
@@ -535,7 +574,9 @@ def stable_telemt_runtime_snapshot():
         if generation_before == generation_after:
             return (*snapshot, metrics, generation_after)
         time.sleep(0.05)
-    return {}, {}, {}, {}, None, proxy_process_generation()
+    for source in ("users", "metrics"):
+        _record_telemt_source_status(source, False, "generation_changed")
+    return None, None, None, None, None, proxy_process_generation()
 
 def update_proxy_client_sessions(
     active_by_user,
@@ -544,11 +585,17 @@ def update_proxy_client_sessions(
     process_generation="",
 ):
     now = int(time.time())
+    if active_by_user is None:
+        stat_set("users_gap", "1")
+        return None
+    confirmed_bytes = 0
     day_stamp, week_stamp, month_stamp = traffic_stamps()
     active_pairs = {(proxy, ip) for proxy, ips in active_by_user.items() for ip in ips}
     cleanup_enabled, _ = bot_cleanup_settings()
     zero_started = now if cleanup_enabled else 0
     with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        after_gap = bool(conn.execute("DELETE FROM stats WHERE key='users_gap'").rowcount)
         if cleanup_enabled:
             conn.execute(
                 """
@@ -592,7 +639,7 @@ def update_proxy_client_sessions(
                 total_seconds = safe_int(row["total_seconds"], 0)
                 elapsed = 0
                 if active_since:
-                    elapsed = min(max(0, now - last_seen), 30)
+                    elapsed = 0 if after_gap else min(max(0, now - last_seen), 30)
                     total_seconds += elapsed
                 else:
                     active_since = now
@@ -629,7 +676,7 @@ def update_proxy_client_sessions(
             key = (row["proxy"], row["ip"])
             if key in active_pairs:
                 continue
-            elapsed = min(max(0, now - safe_int(row["last_seen"], now)), 30)
+            elapsed = 0 if after_gap else min(max(0, now - safe_int(row["last_seen"], now)), 30)
             total_seconds = safe_int(row["total_seconds"], 0) + elapsed
             conn.execute(
                 "UPDATE proxy_clients SET active_since=0,last_seen=?,total_seconds=? WHERE proxy=? AND ip=?",
@@ -686,23 +733,23 @@ def update_proxy_client_sessions(
                     "INSERT OR REPLACE INTO stats(key,value) VALUES(?,?)",
                     (generation_key, process_generation),
                 )
-            pending_row = conn.execute("SELECT value FROM stats WHERE key=?", (pending_key,)).fetchone()
-            delta += safe_int(pending_row["value"] if pending_row else 0, 0)
             if delta <= 0:
                 continue
-            candidates = sorted(active_by_user.get(proxy) or recent_by_user.get(proxy) or [])
+            confirmed_bytes += delta
+            # The key counter is authoritative even when no IP can be attributed.
+            conn.execute("""
+                INSERT INTO proxy_key_traffic_daily(proxy, day, bytes) VALUES(?,?,?)
+                ON CONFLICT(proxy,day) DO UPDATE SET bytes=bytes+excluded.bytes
+            """, (proxy, day_stamp, delta))
+            candidates = sorted(active_by_user.get(proxy) or [])
             visible_candidates = [ip for ip in candidates if (proxy, ip) not in ignored_pairs]
             ips = visible_candidates or candidates
-            if not ips:
-                # A connection can finish between the metrics and users API
-                # reads.  Keep its bytes until a client address is visible
-                # instead of silently losing the sample.
-                conn.execute(
-                    "INSERT OR REPLACE INTO stats(key,value) VALUES(?,?)",
-                    (pending_key, str(delta)),
-                )
+            if not ips or after_gap:
+                conn.execute("""
+                    INSERT INTO stats(key,value) VALUES(?,?)
+                    ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+excluded.value
+                """, (pending_key, delta))
                 continue
-            conn.execute("DELETE FROM stats WHERE key=?", (pending_key,))
             share, remainder = divmod(delta, len(ips))
             for index, ip in enumerate(ips):
                 amount = share + (1 if index < remainder else 0)
@@ -752,35 +799,26 @@ def update_proxy_client_sessions(
                     (proxy, ip, day_stamp, amount),
                 )
 
+        delta_bytes = confirmed_bytes if len(user_octets or {}) == len(active_by_user) else None
+        record_sample(conn, delta_bytes, len({ip for proxy, ip in active_pairs - ignored_pairs}), now)
+    return delta_bytes
+
+
 def proxy_traffic_totals():
-    """Return restart-safe traffic totals accumulated in the panel database."""
-    day_stamp, week_stamp, month_stamp = traffic_stamps()
+    """Durable key totals including bytes with no attributable client."""
+    day, _, month = traffic_stamps()
+    today = dt.date.fromisoformat(day)
+    monday = (today - dt.timedelta(days=today.weekday())).isoformat()
     with db() as conn:
-        rows = conn.execute(
-            """
-            SELECT
-                proxy,
-                COALESCE(SUM(traffic_bytes),0) AS total_bytes,
-                COALESCE(SUM(CASE WHEN traffic_day_stamp=?
-                                  THEN traffic_day_bytes ELSE 0 END),0) AS day_bytes,
-                COALESCE(SUM(CASE WHEN traffic_week_stamp=?
-                                  THEN traffic_week_bytes ELSE 0 END),0) AS week_bytes,
-                COALESCE(SUM(CASE WHEN traffic_month_stamp=?
-                                  THEN traffic_month_bytes ELSE 0 END),0) AS month_bytes
-            FROM proxy_clients
-            GROUP BY proxy
-            """,
-            (day_stamp, week_stamp, month_stamp),
-        ).fetchall()
-    return {
-        row["proxy"]: {
-            "total": safe_int(row["total_bytes"], 0),
-            "day": safe_int(row["day_bytes"], 0),
-            "week": safe_int(row["week_bytes"], 0),
-            "month": safe_int(row["month_bytes"], 0),
-        }
-        for row in rows
-    }
+        rows = conn.execute("""
+            SELECT proxy, SUM(bytes) AS total, SUM(CASE WHEN day=? THEN bytes ELSE 0 END) AS today,
+                SUM(CASE WHEN day BETWEEN ? AND ? THEN bytes ELSE 0 END) AS week,
+                SUM(CASE WHEN substr(day,1,7)=? THEN bytes ELSE 0 END) AS month
+            FROM proxy_key_traffic_daily GROUP BY proxy
+        """, (day, monday, day, month)).fetchall()
+    return {row["proxy"]: {"total": row["total"], "day": row["today"],
+            "week": row["week"], "month": row["month"]} for row in rows}
+
 
 def blocked_entries():
     with db() as conn:
@@ -894,24 +932,89 @@ def proxy_access_mode(username):
     mode = row["access_mode"] if row else "block"
     return mode if mode in ("block", "allow") else "block"
 
-def apply_access_rules():
+def confirm_access(path, change=None):
+    from diagnostics import data_for, publication, probe
+    access = tomllib.loads(path.read_text())["access"]
+    expected = {key: access.get("user_enabled", {}).get(key, True) for key in access["users"]}
+    for _ in range(8):
+        time.sleep(0.35)
+        status = publication(data_for("config/state?sections=access"))
+        if status in ("invalid", "process_deferred"):
+            return False
+        if status != "published_match":
+            continue
+        code, result = probe("users")
+        users = result.get("data")
+        if code != 200 or result.get("ok") is not True or not isinstance(users, list):
+            continue
+        if len(users) == len(expected) and all(
+            isinstance(u, dict) and u.get("in_runtime") is True and u.get("username") in expected
+            and u.get("enabled") is expected[u["username"]] for u in users
+        ) and {u["username"] for u in users} == set(expected) and (not change or limits.matches(change, users)):
+            return True
+    return False
+
+
+def _signal_reload():
+    return run_cmd(["docker", "kill", "--signal", "HUP", "telemt"], timeout=15).returncode == 0
+
+
+def _publish_access(paused, next_state=None, change=None):
+    path = BASE_DIR / "telemt/config.toml"
+    previous = path.read_text() if path.is_file() else None
+    running, _ = proxy_container_state()
+    if not running and (next_state or change):
+        return False, "Telemt остановлен. Применение не подтверждено"
+    written = False
     try:
-        env = load_env()
-        if read_users(include_disabled=False):
-            write_telemt_config(env)
-    except Exception as exc:
-        return False, f"Не удалось записать правила Telemt: {exc}"
-    running, _health = proxy_container_state()
-    if not running:
+        _write_config(load_env(), paused, change)
+        written = True
+        if running and not (_signal_reload() and confirm_access(path, change)):
+            raise RuntimeError("unconfirmed")
+        if change:
+            limits.commit_change(change)
+        if next_state:
+            stat_set("proxy_pause", json.dumps(next_state))
         return True, ""
-    result = run_cmd(["docker", "kill", "--signal", "HUP", "telemt"], timeout=15)
-    if result.returncode != 0:
-        return False, (result.stderr or result.stdout or "Не удалось перезагрузить правила Telemt").strip()
-    time.sleep(0.35)
-    running, health = proxy_container_state()
-    if not running:
-        return False, f"Telemt остановился при применении правил (состояние: {health})"
-    return True, ""
+    except Exception:
+        if written and previous is not None:
+            if ipc.RESTRICTED:
+                ipc.request("rollback-config", {})
+            else:
+                atomic_write_file(path, previous, 0o640, owner=(65532, 10001) if os.geteuid() == 0 else None)
+            if running:
+                _signal_reload()
+        return False, "Применение не подтверждено"
+
+
+def set_proxy_pause(paused: bool, revision: str) -> dict:
+    with configuration_lock():
+        state = pause_state()
+        if type(paused) is not bool or not isinstance(revision, str):
+            return {"ok": False, "error": "Укажите состояние и версию", **state}
+        if paused == state["paused"]:
+            return {"ok": True, **state}
+        if state["revision"] != revision:
+            return {"ok": False, "error": "Состояние изменилось. Обновите страницу", **state}
+        next_state = {"paused": paused, "revision": secrets.token_hex(12)}
+        ok, error = _publish_access(paused, next_state)
+        return {"ok": ok, "error": error, **(next_state if ok else state)}
+
+
+def set_limits(key_id, values):
+    with configuration_lock():
+        try:
+            change = limits.prepare_change(key_id, values)
+        except ValueError as exc:
+            return {"ok": False, "limit_saved": False, "error": str(exc)}
+        ok, error = _publish_access(pause_state()["paused"], change=change)
+        return {"ok": ok, "error": error, "limit_saved": ok}
+
+
+def apply_access_rules():
+    with configuration_lock():
+        return _publish_access(pause_state()["paused"])
+
 
 def proxy_container_state():
     running, health = mtproto_control.container_state("telemt")
@@ -1085,7 +1188,7 @@ def flush_traffic_snapshot():
     checkpoint_db()
     return payload
 
-def user_payload(user, env, primary_name="", active_counts=None, proxy_running=True):
+def user_payload(user, env, primary_name="", active_counts=None, proxy_running=True, include_link=False):
     active_counts = active_counts or {}
     domain = env.get("SERVER_IP", "")
     port = env.get("PROXY_PORT", "")
@@ -1102,10 +1205,6 @@ def user_payload(user, env, primary_name="", active_counts=None, proxy_running=T
         "status": status,
         "error": status == "error",
         "activeClients": int(active_counts.get(user["username"], 0) or 0),
-        "secret": user["secret"],
-        "fakeSecret": fake,
         "connectUrl": public_connect_url(env) if is_primary else "",
-        "displayUrl": display_connect_url(domain, port, fake),
-        "tgUrl": direct_tg_url(domain, port, fake),
-        "tmeUrl": direct_tme_url(domain, port, fake),
+        **({"displayUrl": display_connect_url(domain, port, fake)} if include_link else {}),
     }

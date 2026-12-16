@@ -51,16 +51,22 @@ print_help() {
 Управление Telemtproto:
   mtproto                 открыть меню
   mtproto status          показать состояние панели и прокси
+  mtproto logs controller журналы контроллера
   mtproto logs panel      журналы панели
   mtproto logs telemt     журналы прокси
   mtproto logs filter       журналы Фильтр MTProto
   mtproto panel restart   перезапустить только панель
   mtproto proxy start     включить прокси
-  mtproto proxy stop      выключить Telemt, оставив панель доступной
+  mtproto proxy stop      приостановить новые подключения, сохранив HTTPS
   mtproto proxy restart   перезапустить прокси
   mtproto setup           перегенерировать конфигурацию и запустить сервисы
   mtproto cert status     показать состояние сертификата Caddy
   mtproto access          собрать ссылку первого входа из .env
+  mtproto backup create|list создать копию или показать список
+  mtproto backup verify ID проверить копию
+  mtproto restore ID --check проверить план восстановления
+  mtproto restore ID      восстановить после подтверждения
+  mtproto restore --recover завершить прерванный откат
   mtproto update          обновить код панели из master
   mtproto help            показать эту справку
 EOF
@@ -87,6 +93,7 @@ show_status() {
         health="отвечает"
     fi
     printf 'Панель: %s; HTTP health: %s\n' "$panel_state" "$health"
+    printf 'Контроллер: %s\n' "$(docker container inspect --format '{{.State.Status}}{{if .State.Health}} / {{.State.Health.Status}}{{end}}' controller 2>/dev/null || printf 'не установлен')"
     printf 'Прокси: %s на %s:%s\n' "$telemt_state" "$domain" "$port"
     printf 'Фильтр MTProto: %s\n' "$filter_state"
     printf 'Caddy-маскировщик: %s\n' "$mask_state"
@@ -116,11 +123,12 @@ show_cert_status() {
 
 show_logs() {
     case "${1:-panel}" in
+        controller) docker logs --tail 100 controller ;;
         panel) docker logs --tail 100 telemtproto ;;
         telemt) docker logs --tail 100 telemt ;;
         caddy|mask) docker logs --tail 100 caddy ;;
         filter) docker logs --tail 100 filter ;;
-        *) echo "Выберите журнал: panel, telemt, filter или caddy." >&2; return 2 ;;
+        *) echo "Выберите журнал: panel, controller, telemt, filter или caddy." >&2; return 2 ;;
     esac
 }
 
@@ -144,7 +152,7 @@ PY
     docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" run --rm --no-deps mtproto-mask \
         caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
     docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" build --pull panel filter
-    docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --no-deps panel
+    docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d panel
     docker compose --env-file "$BASE_DIR/.env" -f "$BASE_DIR/compose.yaml" up -d --force-recreate telemt
     for _ in $(seq 1 90); do
         if [[ "$(docker container inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' telemt 2>/dev/null || true)" == "healthy" ]]; then
@@ -302,6 +310,12 @@ run_command() {
             else echo "Использование: mtproto cert status" >&2; return 2; fi
             ;;
         access) show_access ;;
+        backup)
+            case "${2:-}" in
+                create|list|verify) python3 "$BASE_DIR/app/backup.py" "${@:2}" ;;
+                *) print_help >&2; return 2 ;;
+            esac ;;
+        restore) python3 "$BASE_DIR/app/backup.py" "$@" ;;
         update) update_project ;;
         help|-h|--help) print_help ;;
         *) print_help >&2; return 2 ;;
@@ -341,7 +355,7 @@ MENU_ITEMS=(
     "Журнал Telemt"
     "Перезапустить панель"
     "Включить прокси"
-    "Выключить прокси, оставить панель включённой"
+    "Приостановить новые подключения, сохранив HTTPS"
     "Продолжить первичную HTTPS-настройку"
     "Проверить сертификат Caddy"
     "Обновить код панели из GitHub"

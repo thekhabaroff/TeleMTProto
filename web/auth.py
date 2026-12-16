@@ -16,9 +16,10 @@ SESSION_COOKIE = "mtproto_panel_session"
 
 CONNECT_VISITOR_COOKIE = "mtproto_connect_visitor"
 
-SESSION_TTL = 60 * 60 * 24 * 30
+SESSION_TTL = 60 * 60 * 12
 
-SESSION_TOUCH_INTERVAL = 60 * 60
+SESSION_TOUCH_INTERVAL = 60
+SESSION_MAX = 7 * 86400
 
 def panel_cookie_token(length=16):
     alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -61,12 +62,26 @@ def has_admin():
         return bool(row)
 
 def hash_password(password):
-    salt = os.urandom(16)
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 240000)
-    return "pbkdf2_sha256${}${}".format(salt.hex(), digest.hex())
+    from argon2 import PasswordHasher
+    return PasswordHasher().hash(password)
+
+
+def authenticate(username, password):
+    with db() as conn:
+        row = conn.execute("SELECT password_hash FROM panel_admin WHERE username=?", (username,)).fetchone()
+        if not row or not verify_password(row[0], password):
+            return False
+        if row[0].startswith("pbkdf2_sha256$"):
+            return conn.execute("UPDATE panel_admin SET password_hash=? WHERE id=1 AND password_hash=?",
+                                (hash_password(password), row[0])).rowcount == 1
+        return True
+
 
 def verify_password(stored, password):
     try:
+        if stored.startswith("$argon2id$"):
+            from argon2 import PasswordHasher
+            return PasswordHasher().verify(stored, password)
         algo, salt_hex, digest_hex = stored.split("$", 2)
         if algo != "pbkdf2_sha256":
             return False
@@ -75,15 +90,45 @@ def verify_password(stored, password):
     except Exception:
         return False
 
-def create_session(user_id=1):
+def prepare_sessions(conn):
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(panel_sessions)")}
+    if "device" not in columns:
+        conn.execute("ALTER TABLE panel_sessions ADD COLUMN device TEXT NOT NULL DEFAULT ''")
+        # Invalidate pre-migration bearer tokens once.
+        conn.execute("DELETE FROM panel_sessions")
+    conn.execute("DELETE FROM panel_sessions WHERE expires_at<=?", (int(time.time()),))
+
+
+def session_hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def create_session(user_id=1, device=""):
     token = secrets.token_urlsafe(32)
     now = int(time.time())
     with db() as conn:
+        conn.execute("DELETE FROM panel_sessions WHERE expires_at<=?", (now,))
         conn.execute(
-            "INSERT INTO panel_sessions(token,user_id,created_at,expires_at) VALUES(?,?,?,?)",
-            (token, user_id, now, now + SESSION_TTL),
+            "INSERT INTO panel_sessions(token,user_id,created_at,expires_at,device) VALUES(?,?,?,?,?)",
+            (session_hash(token), user_id, now, now + SESSION_TTL, device[:160]),
         )
     return token
+
+
+def sessions(token):
+    with db() as conn:
+        rows = conn.execute("SELECT token,created_at,expires_at,device FROM panel_sessions WHERE expires_at>? ORDER BY created_at DESC",
+                            (int(time.time()),)).fetchall()
+    return [dict(id=session_hash(r[0]), current=r[0]==session_hash(token),
+                 created=r[1], expires=r[2], device=r[3]) for r in rows]
+
+
+def revoke_session(current, target):
+    with db() as conn:
+        for row in conn.execute("SELECT token FROM panel_sessions WHERE token<>?", (session_hash(current),)):
+            if target == "others" or session_hash(row[0]) == target:
+                conn.execute("DELETE FROM panel_sessions WHERE token=?", (row[0],))
+
 
 def read_cookie(header, name):
     if not header:
@@ -96,26 +141,28 @@ def read_cookie(header, name):
     morsel = cookie.get(name)
     return morsel.value if morsel else ""
 
-def valid_session(token):
+def valid_session(token, touch=False, recent=False):
     if not token:
         return False
     now = int(time.time())
     with db() as conn:
         row = conn.execute(
-            "SELECT user_id, expires_at FROM panel_sessions WHERE token=? AND expires_at>?",
-            (token, now),
+            "SELECT created_at, expires_at FROM panel_sessions WHERE token=? AND expires_at>?",
+            (session_hash(token), now),
         ).fetchone()
         if not row:
             return False
-        if int(row["expires_at"] or 0) < now + SESSION_TTL - SESSION_TOUCH_INTERVAL:
-            conn.execute("UPDATE panel_sessions SET expires_at=? WHERE token=?", (now + SESSION_TTL, token))
+        if recent and now - row["created_at"] > 600:
+            return False
+        if touch and int(row["expires_at"] or 0) < now + SESSION_TTL - SESSION_TOUCH_INTERVAL:
+            conn.execute("UPDATE panel_sessions SET expires_at=? WHERE token=?", (min(now + SESSION_TTL, row["created_at"] + SESSION_MAX), session_hash(token)))
         return True
 
 def delete_session(token):
     if not token:
         return
     with db() as conn:
-        conn.execute("DELETE FROM panel_sessions WHERE token=?", (token,))
+        conn.execute("DELETE FROM panel_sessions WHERE token=?", (session_hash(token),))
 
 def active_session_count():
     now = int(time.time())
