@@ -551,50 +551,7 @@ function userByName(name){return state.settings&&state.settings.users?state.sett
 function reloadSettingsOrGroups(show=false){return state.tab==='groups'?loadGroups(show):state.tab==='connect'?loadConnectionPage(show):loadSettings(show)}
 function finishSettingsRequest(promise,msg,affectedNames=[]){const sourceTab=state.tab;promise.then(async result=>{const fresh=result&&result.settings;if(fresh){state.settings=fresh;if(state.tab===sourceTab&&state.tab==='groups')renderGroupsContent(fresh);else updateTopService(fresh)}notify(msg);await refreshVersionState(true);await refreshStatsAfterSettingsAction();clearPendingProxyStates(affectedNames,8000);if(state.tab===sourceTab&&['groups','connect','settings'].includes(state.tab)){if(fresh&&state.tab==='groups')return;return reloadSettingsOrGroups(false)}try{state.settings=await api('/api/settings');updateTopService(state.settings)}catch(e){}}).catch(async err=>{notify(err.message,'bad');clearPendingProxyStates(affectedNames);await refreshStatsAfterSettingsAction();if(state.tab===sourceTab&&['groups','connect','settings'].includes(state.tab))return reloadSettingsOrGroups(false)})}
 function addWebDomainSettingsFields(s){const form=document.getElementById('proxyForm'),grid=form?.querySelector('.settings-form-grid'),port=form?.elements.port?.closest('.field');if(!grid||!port||form.elements.panelDomain)return;const field=(name,label,value,placeholder)=>{const node=document.createElement('label');node.className='field';node.innerHTML=`<span class="field-label">${esc(label)}</span><input class="input" name="${name}" placeholder="${esc(placeholder)}" value="${esc(value||'')}">`;return node};port.before(field('panelDomain','Домен панели управления',s.panelDomain||s.domain,'panel.example.com'))}
-function backupRows(data){
-const format=n=>Number(n||0).toLocaleString()+' Б';
-const date=t=>t?new Date(t).toLocaleString():'—';
-const kinds={manual:'Ручная',daily:'Ежедневная',update:'До обновления',change:'До изменения',rollback:'Для отката',legacy:'Старый формат'};
-const rows=data.items.map(item=>{
-    const incomplete=item.missing?.length;
-    return `<article class="release-entry" style="overflow-wrap:anywhere">
-    <strong>${esc(kinds[item.kind]||'Неизвестный формат')} · ${esc(date(item.created))}</strong>
-    <div>${esc(item.id)} · ${esc(format(item.size))}</div>
-    <div>${esc((item.parts||[]).join(', '))}</div>
-    <div>${item.valid?'Проверена '+esc(date(item.verified)):'Нет подтверждения целостности'}</div>
-    ${incomplete?'<div>Неполная копия. Отсутствуют '+esc(item.missing.join(', '))+'</div>':''}
-    ${item.kind==='legacy'?'':`<button class="btn" type="button" data-archive="verify" data-id="${esc(item.id)}">Проверить</button>
-    ${item.valid&&!incomplete?`<button class="btn" type="button" data-archive="plan" data-id="${esc(item.id)}">План восстановления</button>`:''}`}
-    </article>`
-}).join('');
-return `<p>Свободно ${esc(format(data.free))}</p><div class="release-stack">${rows||'Копий пока нет'}</div>`;
-}
-async function loadBackups(section){
-const list=section.querySelector('[data-backups]');
-try{list.innerHTML=backupRows(await api('/api/backups'))}
-catch(e){list.textContent=e.message||'Нет данных о копиях'}
-}
-function initBackups(c){
-const section=document.createElement('section');section.className='content-panel';
-section.innerHTML=`<div class="panel-header"><h2>Резервные копии</h2><button class="btn" type="button" data-archive="create">Создать</button></div>
-<p class="muted">Все показанные копии находятся на этом VPS. Сохраните зашифрованную копию на другом носителе.</p>
-<p role="status"></p><div data-backups></div>`;
-(c.querySelector('.settings')||c).append(section);
-section.onclick=async event=>{
-    const btn=event.target.closest('[data-archive]');if(!btn)return;
-    const action=btn.dataset.archive,id=btn.dataset.id,status=section.querySelector('[role=status]');
-    btn.disabled=true;status.textContent='Выполняется…';
-    try{
-        const result=await post('/api/backups/'+action,{id});
-        status.textContent=action==='plan'?`${result.warning} ${result.parts.join(', ')}. Для проверки выполните sudo mtproto restore ${id} --check`:
-            !result.valid?'Копия повреждена':result.missing?.length?'Копия неполная':'Целостность копии подтверждена';
-        await loadBackups(section);
-    }catch(e){status.textContent=e.message||'Не удалось выполнить операцию'}
-    finally{btn.disabled=false}
-};
-loadBackups(section)
-}
-function renderSettingsContent(s){const c=document.getElementById('content');renderLoadedContent(c,settingsHtml(s));addWebDomainSettingsFields(s);bindSettingsEvents();updateTopService(s);initPreferences(c,s);initBackups(c)}
+function renderSettingsContent(s){const c=document.getElementById('content');renderLoadedContent(c,settingsHtml(s));addWebDomainSettingsFields(s);bindSettingsEvents();updateTopService(s);initPreferences(c,s)}
 function renderGroupsContent(s){const c=document.getElementById('content');renderLoadedContent(c,groupsHtml(s));bindSettingsEvents();updateTopService(s)}
 function bindConnectionThemePreview(){const form=document.getElementById('proxyForm'),wrap=document.getElementById('descriptionEditorWrap'),toggle=form?.elements.applyTheme,field=form?.elements.connectTheme,draft=currentConnectionDraft();if(!form||!wrap||!toggle||!field)return;const palettes={standard:['#00d9ff','#10313a','#101c25'],lagoon:['#00e0c7','#10524c','#10201f'],deepblue:['#3b82f6','#183d78','#111a2a'],violet:['#8b5cf6','#3e2870','#191528'],emerald:['#10b981','#155f48','#10231d'],amber:['#f59e0b','#6a480e','#261d10'],rose:['#ec4899','#6b2349','#27131f'],red:['#ff3038','#7d242a','#241517'],purple:['#a855f7','#54237a','#21142a']};const apply=theme=>{const key=palettes[theme]?theme:'standard',[accent,button,bg]=palettes[key];field.value=key;wrap.classList.toggle('telemtproto-connect-theme-preview',toggle.checked);wrap.style.setProperty('--connect-preview-accent',accent);wrap.style.setProperty('--connect-preview-button',button);wrap.style.setProperty('--connect-preview-bg',bg);if(toggle.checked&&draft.applyTheme)draft.connectTheme=key};window.telemtprotoRefreshConnectionTheme=theme=>{if(toggle.checked)apply(theme||'standard')};toggle.addEventListener('change',()=>apply(toggle.checked?(currentPanelTheme||'standard'):(field.value||'standard')));apply(toggle.checked?(currentPanelTheme||'standard'):(field.value||'standard'))}
 function renderConnectionPageContent(s){const draft=setConnectionDraft(s||state.settings||{}),c=document.getElementById('content');renderLoadedContent(c,connectionPageHtmlV3(draft));bindSettingsEvents();bindConnectionFormV2();bindConnectionEditorV3();const gridLabel=document.querySelector('[data-rich-grid-subdivisions]')?.closest('label')?.querySelector('.rich-switch-label');if(gridLabel)gridLabel.textContent='Доп. сетка';bindConnectionThemePreview();updateTopService(state.settings||draft)}

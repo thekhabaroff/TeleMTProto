@@ -178,34 +178,13 @@ const buttonCenter=node=>{
  return {x:parseFloat(node.style.left)+rect.width/2,y:parseFloat(node.style.top)+rect.height/2}
 }
 const applyButtonGeometry=(node,metrics,saved)=>{
- const {width,height,pageHeight,pageWidth,top}=metrics
+ const {width,height}=metrics
  const rect=node.getBoundingClientRect(),scale=Number(node.dataset.scale)||1
  const bw=rect.width/scale,bh=rect.height/scale
  node.dataset.buttonWidth=String(bw)
- const model={width,height,buttonWidth:bw,buttonHeight:bh,objects:{button:saved}}
- const {button}=computeLayout(model,metrics)
- const defaultY=top+pageHeight*defaultSystemY.button
- const dx=width/2-(button.x+bw*button.scale/2)
- const dy=defaultY-(button.y+bh*button.scale/2)
- // Old resizes kept the top-left corner. Only repair the resulting diagonal
- // displacement on initial load, never during drag, undo or canvas reflow.
- const drift=!layoutNormalized && dx>1 && dx<pageWidth*.1 && dy>0 &&
-   Math.abs(dy-dx*bh/bw)<Math.max(1,pageHeight*.005)
- if(drift){
-   button.x=(width-bw*button.scale)/2
-   button.y=defaultY-bh*button.scale/2
- }
  const indicator=ed.querySelector('.telemtproto-preview-animation .connect-style-demo')
- if(indicator && (drift || (Math.abs(dx)<1 && Math.abs(dy)<1))){
-   const bar=indicator.getBoundingClientRect(),canvas=ed.getBoundingClientRect()
-   const minY=bar.bottom-canvas.top+Math.min(8,pageHeight*.012)
-   const bottom=top+pageHeight
-   if(Math.abs(bar.left+bar.width/2-canvas.left-width/2)<1 && minY<defaultY){
-     button.scale=Math.min(button.scale,(bottom-minY)/bh)
-     button.x=(width-bw*button.scale)/2
-     button.y=Math.max(minY,defaultY-bh*button.scale/2)
-   }
- }
+ const {button}=computeLayout({width,height,buttonWidth:bw,buttonHeight:bh,objects:{button:saved},
+   repairButton:!layoutNormalized,indicator:connectIndicatorBounds(ed,indicator)},metrics)
  setSystemScale(node,button.scale)
  node.style.left=button.x+'px'
  node.style.top=button.y+'px'
