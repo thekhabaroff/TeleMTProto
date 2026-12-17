@@ -104,7 +104,7 @@ def _selection(filters, sort):
                 params.append(needle)
     where = " FROM history_rows" + (" WHERE " + " AND ".join(conditions) if conditions else "")
     direction = "ASC" if filters.get("dir") == "asc" else "DESC"
-    order = f" ORDER BY {SORT.get(str(sort), 'lastSeen')} {direction}, proxy, ip"
+    order = f" ORDER BY online DESC, {SORT.get(str(sort), 'lastSeen')} {direction}, proxy, ip"
     return where, params, order
 
 

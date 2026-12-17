@@ -87,7 +87,11 @@ def release_history(current, latest="", changelog=None):
         versions.add(str(latest))
     ordered = sorted(versions, key=version_key, reverse=True)
     history = []
+    ceiling = max(version_key(current), version_key(latest))
     for version in ordered:
+        # Bundled notes can precede publication of the corresponding version.
+        if version_key(version) > ceiling:
+            continue
         item = release_payload(version, changelog)
         if latest and version_key(version) > version_key(current):
             item["status"] = "available"
@@ -437,7 +441,7 @@ def panel_metadata(commit, remote):
                 latestCommit=sha, source_changed=changed, update_state=status,
                 updateAvailable=status in ("available", "source_changed"),
                 updating=False, manualUpdate=True, updateCommand="sudo mtproto update",
-                releases=release_history(PANEL_VERSION, latest), checked_at=int(time.time()))
+                releases=release_history(PANEL_VERSION, latest if status == 'available' else ''), checked_at=int(time.time()))
 
 
 def _component(name):

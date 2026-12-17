@@ -289,7 +289,7 @@ def proxy_client_rows(active_by_user):
             proxy = row["proxy"]
             by_proxy[proxy] = dict(row)
             previews[proxy] = [_format_client_traffic(dict(r)) for r in conn.execute(
-                "SELECT * FROM history_rows WHERE proxy=? ORDER BY lastSeen DESC,ip LIMIT 100", (proxy,))]
+                "SELECT * FROM history_rows WHERE proxy=? ORDER BY online DESC,lastSeen DESC,ip LIMIT 100", (proxy,))]
     summary["byProxy"] = by_proxy
     return previews, summary
 

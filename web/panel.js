@@ -115,7 +115,7 @@ function savedClientGroupCollapsed(){try{const data=JSON.parse(localStorage.getI
 function rememberClientGroupCollapsed(){try{localStorage.setItem(clientGroupCollapseKey,JSON.stringify(state.clientGroupCollapsed||{}))}catch(e){}}
 function clientGroupKey(proxy,cls){return `${proxy&&proxy.username?proxy.username:''}:${cls}`}
 function isClientGroupCollapsed(proxy,cls){return !!(state.clientGroupCollapsed&&state.clientGroupCollapsed[clientGroupKey(proxy,cls)])}
-let state={tab:savedTab(),accessTab:savedAccessTab(),accessPages:{history:1,favorites:1},sidebarCollapsed:savedSidebarCollapsed(),sidebarShellCleanup:null,sidebarShellUpdate:null,timer:null,versionTimer:null,liveTimer:null,serverMetricsTimer:null,serverMetricsTimerDelay:0,serverMetricsBusy:false,serverMetrics:null,serverMetricsError:'',serverMetricsInterval:savedServerMetricsInterval(),updateProgressTimer:null,updateReloadTimer:null,shellReloadScheduled:false,settings:null,brandName:'MTProto Proxy',brandLogoUrl:'',connectUrl:'',selectedUsers:new Set(),editingUser:null,expandedStatsProxies:new Set(),activeStatsProxy:savedStatsProxy(),clientInfo:null,clientGraphPeriod:{},clientSortMode:savedClientSortMode(),clientSortDir:savedClientSortDir(),clientStatusFilter:savedClientStatusFilter(),clientIpFilter:savedClientIpFilter(),clientGroupControls:savedClientGroupControls(),clientColumnOrder:savedClientColumnOrder(),clientColumnWidths:savedClientColumnWidths(),accessClientColumnOrder:savedAccessClientColumnOrder(),accessClientColumnWidths:savedAccessClientColumnWidths(),clientGroupCollapsed:savedClientGroupCollapsed(),clientPages:{},clientPageRequests:{},stats:null,bootstrapRunning:null,access:null,statsLiveBusy:false,statsLiveLast:0,headerPingLast:0,statsRefreshError:'',updateAvailable:false,latestVersion:mtprotoVersion,versionInfo:null,versionModalKind:'panel',pendingProxyStates:{},serviceTogglePending:null,proxyMutationBusy:false,proxyMutationPending:0,proxyMutationGeneration:0,proxyMutationQueue:Promise.resolve(),connectionEditorFullscreen:false,connectionDraftProfileId:null,connectionDraftProfileName:'',connectionDraftScheduleDays:null,connectionDraftResetViews:false,connectionDraftSettings:null};
+let state={tab:savedTab(),accessTab:savedAccessTab(),accessPages:{history:1,favorites:1},sidebarCollapsed:savedSidebarCollapsed(),sidebarShellCleanup:null,sidebarShellUpdate:null,timer:null,versionTimer:null,liveTimer:null,serverMetricsTimer:null,serverMetricsTimerDelay:0,serverMetricsBusy:false,serverMetrics:null,serverMetricsError:'',serverMetricsInterval:savedServerMetricsInterval(),updateProgressTimer:null,updateReloadTimer:null,shellReloadScheduled:false,settings:null,brandName:'MTProto Proxy',brandLogoUrl:'',connectUrl:'',selectedUsers:new Set(),editingUser:null,expandedStatsProxies:new Set(),activeStatsProxy:savedStatsProxy(),clientInfo:null,clientGraphPeriod:{},clientSortMode:savedClientSortMode(),clientSortDir:savedClientSortDir(),clientStatusFilter:savedClientStatusFilter(),clientIpFilter:savedClientIpFilter(),clientGroupControls:savedClientGroupControls(),clientColumnOrder:savedClientColumnOrder(),clientColumnWidths:savedClientColumnWidths(),accessClientColumnOrder:savedAccessClientColumnOrder(),accessClientColumnWidths:savedAccessClientColumnWidths(),clientGroupCollapsed:savedClientGroupCollapsed(),clientPages:{},clientPageRequests:{},stats:null,bootstrapRunning:null,access:null,statsLiveBusy:false,statsLiveLast:0,headerPingLast:0,statsRefreshError:'',versionInfo:null,versionRequest:0,versionChecking:false,telemtError:'',pendingProxyStates:{},serviceTogglePending:null,proxyMutationBusy:false,proxyMutationPending:0,proxyMutationGeneration:0,proxyMutationQueue:Promise.resolve(),connectionEditorFullscreen:false,connectionDraftProfileId:null,connectionDraftProfileName:'',connectionDraftScheduleDays:null,connectionDraftResetViews:false,connectionDraftSettings:null};
 let panelCsrf='';
 function csrfHeaders(){return {'X-CSRF-Token':panelCsrf}}
 async function api(path,opts={}){const res=await fetch(path,{headers:{'Content-Type':'application/json',...csrfHeaders()},credentials:'same-origin',...opts});if(res.ok&&path==="/api/history/export")return res.blob();let data={};try{data=await res.json()}catch(e){}if(!res.ok)throw Object.assign(new Error(data.error||'Ошибка запроса'),{status:res.status});return data}
@@ -316,43 +316,154 @@ function versionParts(v){const parts=String(v||'').match(/\d+/g)||[];return part
 function compareVersions(a,b){const av=versionParts(a),bv=versionParts(b);for(let i=0;i<4;i++){const x=av[i]||0,y=bv[i]||0;if(x!==y)return x-y}return 0}
 function panelCurrentVersion(panel){return panel.version||panel.currentVersion||mtprotoVersion}
 function panelLatestVersion(panel){return panel.latestVersion||panel.latest||mtprotoVersion}
-function releaseVersionLabel(version,kind){return String(version||'—')}
-function releaseItems(release){release=release||{};return [...(release.added||[]),...(release.changed||[]),...(release.fixed||[])].filter(Boolean)}
-function releaseTitle(release,kind){return `Изменения в ${releaseVersionLabel(release.version,kind)}`}
-function releaseStatusLabel(status){return status==='available'?'Доступно':(status==='current'?'Текущая':(status==='applied'?'Применено':'Архив'))}
-function releaseEntry(release,kind){const items=releaseItems(release);const body=items.length?`<ul>${items.map(i=>`<li>${esc(i)}</li>`).join('')}</ul>`:'<div class="muted">Описание изменений пока не указано.</div>';const status=release.status||'archive';return `<section class="release-entry ${esc(status)}" data-release-version="${esc(release.version||'')}"><div class="release-entry-head"><div><h4>${esc(releaseTitle(release,kind))}</h4><p>${esc(status==='available'?'Будет установлено при обновлении':status==='current'?'Сейчас установлено на этой панели':'Предыдущий релиз')}</p></div><span class="release-state ${esc(status)}">${esc(releaseStatusLabel(status))}</span></div>${body}</section>`}
-function releaseStack(data,kind){data=data||{};let releases=Array.isArray(data.releases)?data.releases.slice():[];if(!releases.length){if(data.updateAvailable&&data.latestRelease)releases.push({...data.latestRelease,status:'available'});if(data.currentRelease)releases.push({...data.currentRelease,status:'current'})}const seen=new Set();releases=releases.filter(r=>{const key=String(r.version||'');if(!key||seen.has(key+':'+(r.status||'')))return false;seen.add(key+':'+(r.status||''));return true});return `<div class="release-stack">${releases.map(r=>releaseEntry(r,kind)).join('')}</div>`}
+function panelUpdateStatus(panel){
+ const latest=panelLatestVersion(panel);
+ switch(panel.update_state){
+  case 'available': return {label:'Доступна версия '+latest,available:true};
+  case 'source_changed': return {label:'Код в master отличается от установленного',available:true};
+  case 'current': return {label:'Установлена актуальная версия'};
+  case 'local': return {label:'Локальная сборка'};
+  case 'unknown': return {label:'Не удалось проверить master'};
+  default: return {label:panel.error?'Версия не проверена':'Нет данных'};
+ }
+}
+function releaseStack(panel){
+ const current=panelCurrentVersion(panel);
+ const releases=(panel.releases||[]).filter(r=>compareVersions(r.version,current)<=0||
+  (panel.update_state==='available'&&compareVersions(r.version,panelLatestVersion(panel))<=0));
+ if(!releases.length)return '';
+ const entries=releases.map(r=>{
+  const diff=compareVersions(r.version,current);
+  const items=[...(r.added||[]),...(r.changed||[]),...(r.fixed||[])].filter(Boolean);
+  const status=diff===0?'Установлена':diff>0?'Доступна':'';
+  return `<details data-section="release-${esc(r.version)}" ${diff>=0?'open':''}>
+   <summary>Версия ${esc(r.version)}${status?`<span class="${diff?'update-new':'update-current'}">${status}</span>`:''}</summary>
+   ${items.length?`<ul>${items.map(i=>`<li>${esc(i)}</li>`).join('')}</ul>`:'<p>Описание изменений пока не опубликовано.</p>'}
+  </details>`;
+ }).join('');
+ return `<h4>История изменений панели</h4><div class="update-history">${entries}</div>`;
+}
 const updateServerUnavailableMessage='Сервер обновлений в данный момент недоступен. Пожалуйста, попробуйте позже.';
 function publicUpdateError(value){const message=String(value||'').trim();if(!message)return '';return /https?:\/\/|urlopen|http error|connection (?:refused|reset)|network is unreachable|name or service not known|temporary failure in name resolution|timed? ?out|remote end closed|ssl:/i.test(message)?updateServerUnavailableMessage:message}
-function versionModalHtml(){return `<div class="version-modal" id="versionModal" aria-hidden="true"><section class="version-card" role="dialog" aria-modal="true" aria-label="Версии и обновления"><div class="version-head"><div><h3 id="versionModalTitle">Обновление панели</h3><p id="versionModalSubtitle">История изменений и установка новой версии</p></div><button class="version-close" data-version-close type="button" aria-label="Закрыть">×</button></div><div class="version-body"><div id="versionModalContent"></div><div class="version-error" id="versionModalError"></div><div class="version-actions"><button class="btn" type="button" data-telemt-update>Обновить Telemt</button><button class="btn primary version-update-btn" data-version-update type="button"><span>Обновить</span></button></div></div></section></div>`}
-function openVersionModal(kind='panel'){state.versionModalKind=kind;const modal=document.getElementById('versionModal');if(!modal)return;renderVersionModal();modal.classList.add('show');modal.setAttribute('aria-hidden','false')}
-function closeVersionModal(){const modal=document.getElementById('versionModal');if(!modal)return;modal.classList.remove('show');modal.setAttribute('aria-hidden','true')}
-function renderVersionModal(){
-const modal=document.getElementById('versionModal');if(!modal)return;
-const info=state.versionInfo||{},panel=info.panel||{};
-const states={unknown:'Не удалось проверить master',local:'Локальная сборка',available:'Новая версия',current:'Актуальная версия',source_changed:'Исходники отличаются от master'};
-const checked=t=>t?new Date(t*1000).toLocaleString():'—';
-const details=['telemt','caddy','filter'].map(key=>{
-    const item=info[key]||{},tagChanged=item.local_tag_id&&item.running_id&&item.local_tag_id!==item.running_id;
-    return `<section class="release-entry"><h4>${esc(key)} · ${esc(item.running?(item.binaryVersion||item.version||'версия неизвестна'):'нет данных о запуске')}</h4>
-    <div style="overflow-wrap:anywhere">${esc(item.image||'—')} · ${esc(item.running_id||'—')}</div>
-    ${tagChanged?'<div>Локальный тег указывает на другой образ</div>':''}
-    <small>Проверено ${esc(checked(item.checked_at))}</small></section>`
-}).join('');
-const content=document.getElementById('versionModalContent'),scroll=content.querySelector('.release-stack')?.scrollTop||0;
-document.getElementById('versionModalTitle').textContent='Версии и обновления';
-document.getElementById('versionModalSubtitle').textContent=states[panel.update_state]||'Нет данных';
-const overview=`<section class="release-entry" style="overflow-wrap:anywhere"><h4>Панель ${esc(panel.version||mtprotoVersion)}</h4><div>${esc(panel.commit||'Без SHA')}</div><div>master · ${esc(panel.latestCommit?panel.latestVersion+' · '+panel.latestCommit:'нет данных')}</div><small>Проверено ${esc(checked(panel.checked_at))}</small></section>`;
-content.innerHTML=releaseStack(panel,'panel').replace('<div class="release-stack">',()=>'<div class="release-stack">'+overview+details);
-content.querySelector('.release-stack').scrollTop=scroll;
-document.getElementById('versionModalError').textContent=[info.telemt?.step,info.telemt?.error,'Обновление панели вручную — sudo mtproto update'].filter(Boolean).join(' · ');
-modal.querySelector('[data-version-update] span').textContent='Проверить версии';
-const update=modal.querySelector('[data-telemt-update]');
-update.disabled=!info.telemt?.running || !!info.telemt?.updating || !!state.telemtPending;
-update.textContent=info.telemt?.updating?'Обновление Telemt…':'Обновить Telemt';
+function versionModalHtml(){
+ return `<div class="version-modal" id="versionModal" aria-hidden="true" inert>
+  <section class="version-card" role="dialog" aria-modal="true" aria-labelledby="versionModalTitle">
+   <header class="version-head">
+    <div><h3 id="versionModalTitle">Версии и обновления</h3><p id="versionModalSubtitle" role="status"></p></div>
+    <button class="version-close" data-version-close type="button" aria-label="Закрыть">×</button>
+   </header>
+   <div id="versionModalContent"></div>
+   <footer class="update-footer">
+    <div id="versionModalError" role="alert"></div>
+    <div id="telemtProgress" role="status"></div>
+    <div class="update-command"><span>Обновить панель на сервере</span>
+     <button type="button" data-copy-command title="Скопировать команду" aria-label="Скопировать команду обновления панели"><code>sudo mtproto update</code>${iconSvg('copy')}</button>
+    </div>
+    <div class="update-controls">
+     <button class="btn" type="button" data-telemt-update>Обновить Telemt</button>
+     <button class="btn primary" data-version-update type="button">Проверить версии</button>
+    </div>
+   </footer>
+  </section>
+ </div>`;
 }
-function updateVersionButton(data){state.versionInfo=data||state.versionInfo||{};const panel=(state.versionInfo&&state.versionInfo.panel)||state.versionInfo||{};const btn=document.getElementById('versionPill');const current=panelCurrentVersion(panel);const latest=panelLatestVersion(panel);const derivedAvailable=compareVersions(latest,current)>0;if(derivedAvailable&&!panel.updateAvailable)panel.updateAvailable=true;if(btn){state.latestVersion=latest;state.updateAvailable=!!panel.updateAvailable||derivedAvailable;setVersionButtonText(btn,current||mtprotoVersion);const updating=!!panel.updating;btn.classList.toggle('update-available',state.updateAvailable&&!updating);btn.disabled=updating;btn.title=updating?'Идёт обновление панели':(state.updateAvailable?`Доступно обновление ${state.latestVersion}. Нажмите, чтобы посмотреть.`:'Версия панели');}renderVersionModal()}
-async function refreshVersionState(force=false){try{updateVersionButton(await api(`/api/service/version${force?'?force=1':''}`))}catch(e){const error=publicUpdateError(e&&e.message);updateVersionButton({panel:{version:mtprotoVersion,latestVersion:mtprotoVersion,updateAvailable:false,error,releases:[{version:mtprotoVersion,status:'current',changed:['Не удалось получить данные об обновлениях.']}]},telemt:{version:'—',tag:'—',running:false,error,releases:[{version:'—',status:'current',changed:['Не удалось получить данные о версии telemt.']}]} })}}
+function openVersionModal(){
+ const modal=document.getElementById('versionModal');
+ if(!modal)return;
+ modal.inert=false;
+ modal.classList.add('show');
+ modal.setAttribute('aria-hidden','false');
+ renderVersionModal();
+ modal.querySelector('[data-version-close]').focus();
+}
+function closeVersionModal(){
+ const modal=document.getElementById('versionModal');
+ if(!modal)return;
+ document.getElementById('versionPill')?.focus();
+ modal.inert=true;
+ modal.classList.remove('show');
+ modal.setAttribute('aria-hidden','true');
+}
+function componentOverview(info){
+ const panel=info.panel||{};
+ const checked=panel.checked_at?new Date(panel.checked_at*1000).toLocaleString():'';
+ const details=[];
+ const detail=(name,value)=>{if(value)details.push(`<dt>${esc(name)}</dt><dd>${esc(value)}</dd>`)};
+ detail('Коммит панели',panel.commit);
+ detail('Версия в master',panel.latestCommit&&panel.latestVersion);
+ detail('Коммит master',panel.latestCommit);
+ const rows=[['telemt','Telemt'],['caddy','Caddy'],['filter','Фильтр']].map(([key,name])=>{
+  const item=info[key]||{};
+  const mismatch=item.local_tag_id&&item.running_id&&item.local_tag_id!==item.running_id;
+  const version=key==='telemt'?(item.binaryVersion??item.version):item.version;
+  const inspected=key==='telemt'?item.imageId:item.image;
+  let status='Нет данных';
+  if(item.updating)status='Обновляется';
+  else if(item.running)status='Запущен';
+  else if(inspected&&item.running===false)status='Остановлен';
+  detail(name+' · образ',item.image);
+  detail(name+' · версия',item.versionError);
+  detail(name+' · ID',item.running_id||item.imageId);
+  if(mismatch)detail(name+' · ID тега',item.local_tag_id);
+  return `<tr><th scope="row">${name}</th><td>${esc(version||'—')}</td><td>
+    <span class="${item.running?'update-current':''}">${status}</span>
+    ${mismatch?'<small class="update-new">Тег указывает на другой образ</small>':''}
+   </td></tr>`;
+ }).join('');
+ return `<div class="update-overview">
+  <table><thead><tr><th>Компонент</th><th>Версия</th><th>Состояние</th></tr></thead>
+  <tbody><tr><th scope="row">Панель</th><td>${esc(panelCurrentVersion(panel))}</td><td>Установлена</td></tr>${rows}</tbody></table>
+  <details data-section="technical"><summary>Технические сведения</summary>
+   ${details.length?`<dl>${details.join('')}</dl>`:'<p>Нет данных об образах и коммитах.</p>'}
+  </details></div>
+  ${checked?`<div class="update-checked">Проверено ${esc(checked)}</div>`:''}`;
+}
+function renderVersionModal(){
+ const modal=document.getElementById('versionModal');
+ if(!modal?.classList.contains('show'))return;
+ const info=state.versionInfo||{},panel=info.panel||{},telemt=info.telemt||{};
+ const status=panelUpdateStatus(panel),subtitle=modal.querySelector('#versionModalSubtitle');
+ subtitle.textContent=state.versionChecking||!state.versionInfo?'Проверяем версии…':status.label;
+ subtitle.classList.toggle('update-new',!!status.available&&!state.versionChecking);
+ const content=modal.querySelector('#versionModalContent');
+ const scroll=content.scrollTop,focused=document.activeElement?.closest('#versionModalContent details')?.dataset.section;
+ const expanded=new Map([...content.querySelectorAll('details')].map(d=>[d.dataset.section,d.open]));
+ content.innerHTML=componentOverview(info)+releaseStack(panel);
+ for(const d of content.querySelectorAll('details')){
+  if(expanded.has(d.dataset.section))d.open=expanded.get(d.dataset.section);
+  if(focused===d.dataset.section)d.querySelector('summary').focus({preventScroll:true});
+ }
+ content.scrollTop=scroll;
+ const error=state.telemtError||panel.error||(!state.telemtPending&&telemt.error);
+ modal.querySelector('#versionModalError').textContent=publicUpdateError(error||'');
+ modal.querySelector('#telemtProgress').textContent=!error&&telemt.step&&(!state.telemtPending||telemt.updating)?'Telemt · '+telemt.step:'';
+ const update=modal.querySelector('[data-telemt-update]'),check=modal.querySelector('[data-version-update]');
+ const busy=!!telemt.updating||!!state.telemtPending;
+ update.disabled=!telemt.running||busy||!!state.versionChecking;
+ update.textContent=busy?'Обновление…':'Обновить Telemt';
+ check.disabled=!!state.versionChecking||busy;
+ check.textContent=state.versionChecking?'Проверка…':'Проверить версии';
+}
+function updateVersionButton(data){
+ state.versionInfo=data;
+ const panel=data.panel||{},btn=document.getElementById('versionPill');
+ if(btn){
+  const status=panelUpdateStatus(panel);
+  setVersionButtonText(btn,panelCurrentVersion(panel));
+  btn.classList.toggle('update-available',!!status.available);
+  btn.title=status.label;
+ }
+ renderVersionModal();
+}
+async function refreshVersionState(force=false){
+ const request=state.versionRequest=(state.versionRequest||0)+1;
+ try{
+  const data=await api(`/api/service/version${force?'?force=1':''}`);
+  if(request===state.versionRequest)updateVersionButton(data);
+ }catch(e){
+  if(request===state.versionRequest)updateVersionButton({panel:{version:mtprotoVersion,error:publicUpdateError(e.message)||updateServerUnavailableMessage}});
+ }
+}
 function appShell(){
 root.innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand-row"><div id="brandLogo" class="brand-logo-slot">${logoMark()}</div><div id="brandName" class="brand-name">${esc(state.brandName||'MTProto Proxy')}</div></div><nav class="nav"><div class="nav-section">${navButton('stats','Статистика',iconSvg('dashboard'))}</div><div class="nav-section">${navButton('users','Пользователи',iconSvg('users'))}${navButton('access','Доступы',iconSvg('shield'))}${navButton('groups','Прокси',iconSvg('groups'))}</div><div class="nav-section">${navButton('connect','Подключение',iconSvg('link'))}${navButton('settings','Настройки',iconSvg('settings'))}</div></nav></aside><main class="main"><header class="topbar"><div class="page-title"><h1 id="title"></h1><p id="subtitle"></p></div><div class="top-actions"><div class="service-control"><div class="top-service loading" id="topService" role="status" aria-live="polite" aria-label="Состояние прокси"><span class="top-service-dot"></span><span class="top-service-copy"><span class="top-service-state">Проверка...</span></span></div><button class="top-service-toggle btn" id="topServiceToggle" type="button" disabled>Проверка...</button></div><button class="version-pill" id="versionPill" title="Версия панели" type="button"><span class="version-text">${esc(mtprotoVersion)}</span></button><button class="icon-btn" id="copyDomain" title="Скопировать ссылку /connect" type="button" hidden>${iconSvg('link')}</button>${languageDropdownHtml()}${themeDropdownHtml()}<button class="icon-btn logout-btn" id="logout" title="Выйти" type="button">${iconSvg('logout')}</button></div></header><div id="notice" class="notice" aria-live="polite"></div><div id="content"></div></main></div>${versionModalHtml()}${panelFooterHtml()}`;
 const shell=root.querySelector('.shell'),sidebar=root.querySelector('.sidebar');
@@ -366,14 +477,24 @@ service.setAttribute('role','button');service.tabIndex=0;
 service.onclick=showDiagnostics;
 service.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();showDiagnostics()}};
 document.getElementById('copyDomain').onclick=e=>copyText(e.currentTarget.dataset.copy,e.currentTarget);
-document.getElementById('versionPill').onclick=()=>openVersionModal('panel');
+document.getElementById('versionPill').onclick=openVersionModal;
 const versionModal=document.getElementById('versionModal');
 versionModal.onclick=e=>{if(e.target.id==='versionModal')closeVersionModal()};
-versionModal.onwheel=e=>{if(!versionModal.classList.contains('show'))return;const stack=versionModal.querySelector('.release-stack');if(!stack||stack.scrollHeight<=stack.clientHeight)return;stack.scrollTop+=e.deltaY;e.preventDefault();e.stopPropagation()};
+versionModal.onkeydown=e=>{
+ if(document.querySelector('.rich-dialog-backdrop'))return;
+ if(e.key==='Escape'){closeVersionModal();return}
+ if(e.key!=='Tab')return;
+ const controls=versionModal.querySelectorAll('button:enabled,summary');
+ const first=controls[0],last=controls[controls.length-1];
+ if(e.shiftKey&&e.target===first){e.preventDefault();last.focus()}
+ if(!e.shiftKey&&e.target===last){e.preventDefault();first.focus()}
+};
+versionModal.querySelector('[data-copy-command]').onclick=e=>copyText(e.currentTarget.querySelector('code').textContent,e.currentTarget);
 document.querySelector('[data-version-close]').onclick=closeVersionModal;
 document.querySelector('[data-telemt-update]').onclick=async()=>{
- if(state.telemtPending)return;
+ if(state.telemtPending||document.getElementById('richConfirmDialog'))return;
  if(!await richConfirmDialog('Обновить Telemt?', 'Сохраним резервную копию и перезапустим Telemt. Подключения ненадолго прервутся. При сбое попробуем вернуть прежний образ.', 'Обновить'))return;
+ state.telemtError='';
  state.telemtPending=true;
  renderVersionModal();
  try {
@@ -384,14 +505,19 @@ document.querySelector('[data-telemt-update]').onclick=async()=>{
   } while(state.versionInfo?.telemt?.updating);
   await refreshVersionState(true);
  } catch(error) {
-  document.getElementById('versionModalError').textContent=publicUpdateError(error.message);
+  state.telemtError=publicUpdateError(error.message);
  } finally {
   state.telemtPending=false;
-  const btn=document.querySelector('[data-telemt-update]');
-  if(btn)btn.disabled=!state.versionInfo?.telemt?.running || !!state.versionInfo?.telemt?.updating;
+  renderVersionModal();
  }
 };
-document.querySelector('[data-version-update]').onclick=async e=>{const btn=e.currentTarget;btn.disabled=true;try{await refreshVersionState(true)}finally{btn.disabled=false}};
+versionModal.querySelector('[data-version-update]').onclick=async()=>{
+ state.versionChecking=true;
+ state.telemtError='';
+ renderVersionModal();
+ try{await refreshVersionState(true)}
+ finally{state.versionChecking=false;renderVersionModal()}
+};
 document.getElementById('logout').onclick=async()=>{await post('/api/logout');window.location.reload()};
 bindPanelPickers();bindPanelGlobalPickerEvents();observePanelTranslations();translatePanel(root);initPanelFooter();updateDomainButton();updateTopService();refreshVersionState()
 }

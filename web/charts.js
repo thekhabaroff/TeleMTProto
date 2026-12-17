@@ -28,8 +28,11 @@ function bindDailyChart(host, client=null) {
         }
       }
       const measured = points.filter(p=>p.value!==null)
-      const unit = traffic ? 'байт' : client ? 'с' : 'IP'
-      const value = p=>p.value===null?'Нет данных':p.value.toLocaleString()+' '+unit+(p.partial?' *':'')
+      const value = p => {
+        if (p.value === null) return 'Нет данных'
+        const text = traffic ? fmtBytesJs(p.value) : p.value.toLocaleString() + (client ? ' с' : ' IP')
+        return text + (p.partial ? ' *' : '')
+      }
       const maximum = Math.max(1,...measured.map(p=>p.value))
       const total = measured.reduce((sum,p)=>sum+p.value,0)
       const summary = traffic ? 'Сумма за период · '+fmtBytesJs(total) : client ? 'Сумма за период · '+fmtDurationJs(total) : 'Максимум · '+Math.max(...measured.map(p=>p.value))+' IP'
@@ -40,7 +43,7 @@ function bindDailyChart(host, client=null) {
         <span>${since?'Данные с '+esc(since):'Сбор начнётся с первого измерения'} · * неполные сутки</span></div>
         <div class="report-bars" aria-hidden="true">${bars}</div>
         <div class="report-axis"><span>${esc(points[0].day)}</span><output>Пропуск означает отсутствие данных</output><span>${esc(points.at(-1).day)}</span></div>
-        <details><summary>Таблица значений</summary><div tabindex="0"><table><thead><tr><th>Дата</th><th>${metrics[metric.selectedIndex]} (${unit})</th></tr></thead><tbody>${rows}</tbody></table></div></details>`
+        <details><summary>Таблица значений</summary><div tabindex="0"><table><thead><tr><th>Дата</th><th>${metrics[metric.selectedIndex]}</th></tr></thead><tbody>${rows}</tbody></table></div></details>`
       body.querySelectorAll('.report-bars span').forEach(bar=>{
         bar.onpointerenter = ()=>{body.querySelector('output').textContent=bar.title}
       })

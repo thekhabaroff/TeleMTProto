@@ -31,11 +31,12 @@ const g=clientGroupControl(cls),filters=g.draftFilters||g.filters||{},hasFilters
 const statuses=[['all','Все статусы'],['online','Онлайн'],['offline','Оффлайн'],['blocked','Заблокированные']].map(([value,label])=>`<option value="${value}" ${g.statusFilter===value?'selected':''}>${label}</option>`).join('');
 const fields=[['proxy','Прокси'],['ip','IP-адрес'],['country','Страна'],['region','Регион'],['city','Город'],['provider','ПРОВАЙДЕР']].map(([field,label])=>`<label class="client-advanced-field"><span>${label}</span><input data-client-advanced-filter data-client-filter-field="${field}" data-client-group-cls="${esc(cls)}" value="${esc(filters[field]||'')}" placeholder="${label}"></label>`).join('');
 const advancedActions=`<div class="client-advanced-actions"><button class="btn primary" data-client-advanced-apply data-client-group-cls="${esc(cls)}" type="button">Применить</button></div>`;
-return `${historyTools(cls)}<div class="client-filter-toolbar"><label class="client-quick-search"><span class="client-search-icon" aria-hidden="true"></span><input data-client-quick-search data-client-group-cls="${esc(cls)}" value="${esc(g.quickSearch||'')}" placeholder="Поиск по IP, городу или провайдеру" aria-label="Поиск по IP, городу или провайдеру"></label><label class="client-status-select"><span>Статус</span><select data-client-status-select data-client-group-cls="${esc(cls)}">${statuses}</select></label><button class="client-filter-reset" data-client-filter-clear data-client-group-cls="${esc(cls)}" type="button" ${hasFilters?'':'disabled'}>Сбросить</button><details class="client-advanced-filters" data-client-advanced-toggle data-client-group-cls="${esc(cls)}" ${g.filtersOpen?'open':''}><summary>Фильтры по полям</summary><div class="client-advanced-grid">${fields}${advancedActions}</div></details></div>`
+return `<div class="client-filter-toolbar"><label class="client-quick-search"><span class="client-search-icon" aria-hidden="true"></span><input data-client-quick-search data-client-group-cls="${esc(cls)}" value="${esc(g.quickSearch||'')}" placeholder="Поиск по IP, городу или провайдеру" aria-label="Поиск по IP, городу или провайдеру"></label><label class="client-status-select"><span>Статус</span><select data-client-status-select data-client-group-cls="${esc(cls)}">${statuses}</select></label><button class="client-filter-reset" data-client-filter-clear data-client-group-cls="${esc(cls)}" type="button" ${hasFilters?'':'disabled'}>Сбросить</button><details class="client-advanced-filters" data-client-advanced-toggle data-client-group-cls="${esc(cls)}" ${g.filtersOpen?'open':''}><summary>Фильтры по полям</summary><div class="client-advanced-grid">${fields}${advancedActions}</div></details></div>`
 }
 function clientSortControls(cls='regular'){return `${clientFilterToolbar(cls)}<div class="client-sortbar">${(state.clientColumnOrder||clientColumnKeys).map((key,index)=>clientColumnHead(key,index,cls)).join('')}</div>`}
 function filteredClients(list,cls='regular'){const g=clientGroupControl(cls);let out=list||[];if(g.statusFilter!=='all')out=out.filter(c=>clientStatus(c)===g.statusFilter);const quick=String(g.quickSearch||'').trim().toLocaleLowerCase();if(quick)out=out.filter(c=>{const geo=geoParts(c);return [c.ip,c.proxyName,c.proxy,c.provider,geo.country,geo.region,geo.city].some(value=>String(value||'').toLocaleLowerCase().includes(quick))});const filters=g.filters||{};['proxy','ip','country','region','city','provider'].forEach(field=>{const q=String(filters[field]||'').trim().toLocaleLowerCase();if(!q)return;out=out.filter(c=>String(field==='proxy'?(c.proxyName||c.proxy||''):field==='ip'?c.ip:field==='provider'?(c.provider||''):(geoParts(c)[field]||'')).toLocaleLowerCase().includes(q))});return out}
-function sortedClients(list,cls='regular'){const g=clientGroupControl(cls);const dir=g.sortDir==='asc'?1:-1;return [...(list||[])].sort((a,b)=>{let v=0;if(g.sortMode==='proxy')v=String(a.proxyName||a.proxy||'').localeCompare(String(b.proxyName||b.proxy||''),'ru-RU',{numeric:true,sensitivity:'base'});else if(g.sortMode==='ip')v=compareClientIp(a,b);else if(['country','region','city'].includes(g.sortMode))v=compareClientGeo(a,b,g.sortMode);else if(g.sortMode==='provider')v=String(a.provider||'—').localeCompare(String(b.provider||'—'),'ru-RU',{numeric:true,sensitivity:'base'});else if(g.sortMode==='dayTraffic')v=Number(a.dayTraffic||0)-Number(b.dayTraffic||0);else if(g.sortMode==='totalTraffic')v=Number(a.totalTraffic||0)-Number(b.totalTraffic||0);else if(g.sortMode==='totalSeconds')v=Number(a.totalSeconds||0)-Number(b.totalSeconds||0);else{const av=Number(a.lastSeen||a.activeSince||a.firstSeen||0),bv=Number(b.lastSeen||b.activeSince||b.firstSeen||0);v=av-bv}if(v===0)v=compareClientIp(a,b);return v*dir})}
+function onlineFirst(a,b){return Number(!!b.online)-Number(!!a.online)}
+function sortedClients(list,cls='regular'){const g=clientGroupControl(cls);const dir=g.sortDir==='asc'?1:-1;return [...(list||[])].sort((a,b)=>{const priority=onlineFirst(a,b);if(priority)return priority;let v=0;if(g.sortMode==='proxy')v=String(a.proxyName||a.proxy||'').localeCompare(String(b.proxyName||b.proxy||''),'ru-RU',{numeric:true,sensitivity:'base'});else if(g.sortMode==='ip')v=compareClientIp(a,b);else if(['country','region','city'].includes(g.sortMode))v=compareClientGeo(a,b,g.sortMode);else if(g.sortMode==='provider')v=String(a.provider||'—').localeCompare(String(b.provider||'—'),'ru-RU',{numeric:true,sensitivity:'base'});else if(g.sortMode==='dayTraffic')v=Number(a.dayTraffic||0)-Number(b.dayTraffic||0);else if(g.sortMode==='totalTraffic')v=Number(a.totalTraffic||0)-Number(b.totalTraffic||0);else if(g.sortMode==='totalSeconds')v=Number(a.totalSeconds||0)-Number(b.totalSeconds||0);else{const av=Number(a.lastSeen||a.activeSince||a.firstSeen||0),bv=Number(b.lastSeen||b.activeSince||b.firstSeen||0);v=av-bv}if(v===0)v=compareClientIp(a,b);return v*dir})}
 function geoParts(c){const raw=String(c.geo||'').trim();if(!raw||raw==='—'||raw==='Геолокация неизвестна')return {country:'—',region:'—',city:'—'};const parts=raw.split(',').map(x=>x.trim()).filter(Boolean);return {country:parts[0]||'—',region:parts.length>2?parts[1]:'—',city:parts.length>2?parts.slice(2).join(', '):(parts[1]||'—')}}
 function pluralRu(n,one,few,many){n=Math.abs(Number(n)||0);const n10=n%10,n100=n%100;if(n10===1&&n100!==11)return one;if(n10>=2&&n10<=4&&(n100<12||n100>14))return few;return many}
 function relativeSeen(ts,online=false){if(online)return panelText('В сети');ts=Number(ts||0);if(!ts)return '—';const diff=Math.max(0,Math.floor(Date.now()/1000-ts)),units=[['year',31536000,'год','года','лет'],['month',2592000,'месяц','месяца','месяцев'],['day',86400,'день','дня','дней'],['hour',3600,'час','часа','часов'],['minute',60,'минута','минуты','минут']];for(const unit of units){if(diff<unit[1])continue;const count=Math.floor(diff/unit[1]);if(currentPanelLanguage==='ru')return `${count} ${pluralRu(count,unit[2],unit[3],unit[4])} назад`;const locales={en:'en-US',de:'de-DE',tr:'tr-TR',pl:'pl-PL'};return new Intl.RelativeTimeFormat(locales[currentPanelLanguage]||'en-US',{numeric:'always'}).format(-count,unit[0])}return panelText('только что')}
@@ -76,7 +77,6 @@ function rerenderClientGridView(){return state.tab==='access'?renderAccessFromSt
 function dropClientColumn(e){e.preventDefault();const target=e.currentTarget.dataset.clientColDrag,scope=e.currentTarget.dataset.clientColScope||'clients',source=state.dragColumnKey||(e.dataTransfer&&e.dataTransfer.getData('text/plain'));if(!source||!target||source===target||scope!==(state.dragColumnScope||'clients'))return;const access=scope==='access',order=(access?(state.accessClientColumnOrder||accessClientColumnKeys):(state.clientColumnOrder||clientColumnKeys)).slice(),widths=access?normalizedAccessClientColumnWidths():normalizedClientColumnWidths(),from=order.indexOf(source),to=order.indexOf(target);if(from<0||to<0)return;const moved=order.splice(from,1)[0],movedWidth=widths.splice(from,1)[0];order.splice(to,0,moved);widths.splice(to,0,movedWidth);if(access){state.accessClientColumnOrder=order;state.accessClientColumnWidths=widths;rememberAccessClientColumnOrder();rememberAccessClientColumnWidths()}else{state.clientColumnOrder=order;state.clientColumnWidths=widths;rememberClientColumnOrder();rememberClientColumnWidths()}rerenderClientGridView()}
 function endClientColumnDrag(){document.querySelectorAll('.client-head-cell.dragging,.client-head-cell.drag-over').forEach(x=>x.classList.remove('dragging','drag-over'));state.dragColumnKey='';state.dragColumnScope=''}
 function bindClientGridControls(rerender=rerenderClientGridView){
-bindHistoryTools(rerender);
 document.querySelectorAll('[data-client-menu-toggle]').forEach(b=>b.onclick=e=>{e.stopPropagation();const wrap=b.closest('.client-dropdown');if(!wrap)return;const open=wrap.classList.contains('open');document.querySelectorAll('.client-dropdown.open').forEach(x=>{if(x!==wrap){x.classList.remove('open');x.querySelector('[data-client-menu-toggle]')?.setAttribute('aria-expanded','false')}});wrap.classList.toggle('open',!open);b.setAttribute('aria-expanded',!open?'true':'false');if(!open){positionClientDropdown(wrap);setTimeout(()=>positionClientDropdown(wrap),20)}});
 document.querySelectorAll('[data-client-text-filter-toggle]').forEach(b=>b.onclick=e=>{e.stopPropagation();const wrap=b.closest('.client-dropdown');if(!wrap)return;const open=wrap.classList.contains('open');document.querySelectorAll('.client-dropdown.open').forEach(x=>{if(x!==wrap)x.classList.remove('open')});wrap.classList.toggle('open',!open);const input=wrap.querySelector('[data-client-text-filter-input]');if(!open){positionClientDropdown(wrap);setTimeout(()=>{positionClientDropdown(wrap);if(input){input.focus();input.select()}},40)}});
 document.querySelectorAll('[data-client-text-filter-input]').forEach(input=>{input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();const g=clientGroupControl(input.dataset.clientGroupCls||'regular');const field=input.dataset.clientFilterField||'ip';g.filters[field]=input.value.trim();rememberClientGroupControls();rerender()}else if(e.key==='Escape'){input.closest('.client-dropdown')?.classList.remove('open')}};input.onchange=()=>{const g=clientGroupControl(input.dataset.clientGroupCls||'regular');const field=input.dataset.clientFilterField||'ip';g.filters[field]=input.value.trim();rememberClientGroupControls();rerender()}});
@@ -131,11 +131,11 @@ liveSetText(el,fmtDurationLiveJs(seconds));
 function statsClientSignature(s){return (s&&s.proxies||[]).flatMap(p=>(p.clients||[]).map(c=>[p.username,c.ip,c.favorite?'1':'0',c.allowed?'1':'0',c.blocked?'1':'0',c.geo||'',Number.isFinite(Number(c.lat))?'1':'0',Number.isFinite(Number(c.lon))?'1':'0'].join('|'))).sort().join('||')}
 function statsProxySignature(s){return (s&&s.proxies||[]).map(p=>[p.username,p.enabled?'1':'0',p.primary?'1':'0',p.accessMode||'block',p.note||''].join('|')).sort().join('||')}
 function usersNeedFullRender(prev,next){if(!prev)return true;if(statsProxySignature(prev)!==statsProxySignature(next))return true;return statsClientSignature(prev)!==statsClientSignature(next)}
-function updateStatsLiveDom(s){if(!s)return;updateTopService(s);updateLiveStat('service',s.running?'Активен':'Остановлен',s.running?'good':'bad');updateLiveStat('active',s.active??'—','good');updateLiveStat('max',s.max||0,'warn');updateLiveStat('trafficTotal',s.trafficTotalHuman||'0B');updateLiveStat('trafficMonth',s.trafficMonthHuman||'0B');updateLiveStat('trafficWeek',s.trafficWeekHuman||'0B');updateLiveStat('trafficDay',s.trafficDayHuman||'0B','good');document.querySelectorAll('[data-live-stat=\"uptime\"]').forEach(el=>{el.dataset.liveDuration=String(Number(s.uptimeSeconds||0));el.dataset.liveSince=String(Math.floor(Date.now()/1000));el.dataset.liveOnline=s.running?'1':'0';});if(state.versionInfo&&state.versionInfo.telemt)state.versionInfo.telemt.running=!!s.running;(s.proxies||[]).forEach(p=>{updateLiveProxy(p.username,'tabMeta',`${p.online||0} онлайн`);updateLiveProxy(p.username,'online',p.online||0);updateLiveProxy(p.username,'dayTraffic',p.dayTrafficHuman||'0B');updateLiveProxy(p.username,'unassignedTraffic',p.unassignedTrafficHuman||'0B');(p.clients||[]).forEach(c=>{const key=`${p.username}|${c.ip}`;updateLiveClient(key,'totalTraffic',c.totalTrafficHuman||'0B');updateLiveClient(key,'monthTraffic',c.monthTrafficHuman||'0B');updateLiveClient(key,'weekTraffic',c.weekTrafficHuman||'0B');updateLiveClient(key,'dayTraffic',c.dayTrafficHuman||'0B');document.querySelectorAll('[data-client-row]').forEach(row=>{if(row.dataset.clientRow===key&&!row.classList.contains('blocked')){row.classList.toggle('online',!!c.online);row.classList.toggle('offline',!c.online)}});document.querySelectorAll('[data-live-seen]').forEach(el=>{if(el.dataset.liveClient===key){el.dataset.liveSeen=String(Number(c.lastSeen||0));el.dataset.liveSeenOnline=c.online?'1':'0';el.classList.toggle('online',!!c.online);liveSetText(el,relativeSeen(c.lastSeen,c.online))}})})})}
+function updateStatsLiveDom(s){if(!s)return;updateTopService(s);updateLiveStat('service',s.running?'Активен':'Остановлен',s.running?'good':'bad');updateLiveStat('active',s.active??'—','good');updateLiveStat('max',s.max||0,'warn');updateLiveStat('trafficTotal',s.trafficTotalHuman||'0B');updateLiveStat('trafficMonth',s.trafficMonthHuman||'0B');updateLiveStat('trafficWeek',s.trafficWeekHuman||'0B');updateLiveStat('trafficDay',s.trafficDayHuman||'0B','good');document.querySelectorAll('[data-live-stat=\"uptime\"]').forEach(el=>{el.dataset.liveDuration=String(Number(s.uptimeSeconds||0));el.dataset.liveSince=String(Math.floor(Date.now()/1000));el.dataset.liveOnline=s.running?'1':'0';});if(state.versionInfo&&state.versionInfo.telemt)state.versionInfo.telemt.running=!!s.running;(s.proxies||[]).forEach(p=>{updateLiveProxy(p.username,'tabMeta',`${p.online||0} онлайн`);updateLiveProxy(p.username,'online',p.online||0);updateLiveProxy(p.username,'dayTraffic',p.dayTrafficHuman||'0B');(p.clients||[]).forEach(c=>{const key=`${p.username}|${c.ip}`;updateLiveClient(key,'totalTraffic',c.totalTrafficHuman||'0B');updateLiveClient(key,'monthTraffic',c.monthTrafficHuman||'0B');updateLiveClient(key,'weekTraffic',c.weekTrafficHuman||'0B');updateLiveClient(key,'dayTraffic',c.dayTrafficHuman||'0B');document.querySelectorAll('[data-client-row]').forEach(row=>{if(row.dataset.clientRow===key&&!row.classList.contains('blocked')){row.classList.toggle('online',!!c.online);row.classList.toggle('offline',!c.online)}});document.querySelectorAll('[data-live-seen]').forEach(el=>{if(el.dataset.liveClient===key){el.dataset.liveSeen=String(Number(c.lastSeen||0));el.dataset.liveSeenOnline=c.online?'1':'0';el.classList.toggle('online',!!c.online);liveSetText(el,relativeSeen(c.lastSeen,c.online))}})})})}
 const updateStatsLiveDomBase=updateStatsLiveDom;updateStatsLiveDom=function(s){updateStatsLiveDomBase(s);if(!s)return;updateLiveStat('connectProfileName',s.connectProfileName||panelText('Стандарт'));updateLiveStat('connectProfileRemaining',profileRemainingText(s));updateLiveStat('connectProfileUniqueVisitors',panelNumber(s.connectProfileUniqueVisitors));updateLiveStat('connectProfileViews',panelNumber(s.connectProfileViews));updateLiveStat('connectGlobalPeriod',marketingPeriodText(s));updateLiveStat('connectUniqueVisitors',panelNumber(s.connectUniqueVisitors));updateLiveStat('connectTotalViews',panelNumber(s.connectTotalViews))};
 
 function syncPagedClientRows(s){const active=new Set((s?.activeClients||[]).map(item=>`${item.proxy||''}|${item.ip||''}`)),now=Date.now()/1000;for(const proxy of s?.proxies||[]){const groups=state.clientPages?.[proxy.username];if(!groups)continue;for(const cls of ['favorite','regular']){const page=groups[cls];if(!page)continue;const control=clientGroupControl(cls),hasFilter=!!String(control.quickSearch||'').trim()||control.statusFilter!=='all'||Object.values(control.filters||{}).some(value=>String(value||'').trim());if(!hasFilter)page.online=Number(cls==='favorite'?proxy.favoriteOnlineCount:proxy.regularOnlineCount)||0;for(const item of page.items||[]){const key=`${proxy.username}|${item.ip}`,wasOnline=!!item.online,isOnline=active.has(key);item.online=isOnline;const row=[...document.querySelectorAll('[data-client-row]')].find(node=>node.dataset.clientRow===key);if(!row)continue;if(!row.classList.contains('blocked')){row.classList.toggle('online',isOnline);row.classList.toggle('offline',!isOnline)}const seen=row.querySelector('[data-live-client-field="seen"]');if(seen){seen.dataset.liveSeenOnline=isOnline?'1':'0';seen.classList.toggle('online',isOnline);if(isOnline&&!wasOnline)seen.dataset.liveSeen=String(now);liveSetText(seen,relativeSeen(seen.dataset.liveSeen,isOnline))}const duration=row.querySelector('[data-live-client-field="totalSeconds"]');if(duration&&wasOnline!==isOnline){const base=Number(duration.dataset.liveDuration||item.totalSeconds||0),since=Number(duration.dataset.liveSince||now),settled=wasOnline?base+Math.max(0,now-since):base;duration.dataset.liveDuration=String(settled);duration.dataset.liveSince=String(now);duration.dataset.liveOnline=isOnline?'1':'0';item.totalSeconds=settled;liveSetText(duration,fmtDurationLiveJs(settled))}}}}}
-function accessStructureSignature(access){const signatureRows=items=>(items||[]).map(item=>[item.proxy||'',item.ip||item.entry||'',item.favorite?'1':'0',item.blocked?'1':'0',item.allowed?'1':'0',item.geo||'',item.provider||'',item.note||''].join('|')).sort();return JSON.stringify({historyTotal:access?.historyTotal,favoriteHistoryTotal:access?.favoriteHistoryTotal,historyPage:access?.historyPage,historyGroup:access?.historyGroup,botCleanupCandidateCount:access?.botCleanupCandidateCount,history:signatureRows(access?.history),blocked:signatureRows(access?.blockedEntries),allowed:signatureRows(access?.allowedEntries)})}
+function accessStructureSignature(access){const signatureRows=items=>(items||[]).map(item=>[item.proxy||'',item.ip||item.entry||'',item.online?'1':'0',item.favorite?'1':'0',item.blocked?'1':'0',item.allowed?'1':'0',item.geo||'',item.provider||'',item.note||''].join('|')).sort();return JSON.stringify({historyTotal:access?.historyTotal,favoriteHistoryTotal:access?.favoriteHistoryTotal,historyPage:access?.historyPage,historyGroup:access?.historyGroup,botCleanupCandidateCount:access?.botCleanupCandidateCount,history:signatureRows(access?.history),blocked:signatureRows(access?.blockedEntries),allowed:signatureRows(access?.allowedEntries)})}
 function updateAccessLiveDom(s,access){
 if(!access)return;
 const online=Number.isFinite(Number(access.online))?Number(access.online):(s?.proxies||[]).reduce((total,proxy)=>total+Number(proxy.online||0),0);
@@ -161,6 +161,19 @@ const meta=document.querySelector(`[data-live-access-group="${group}"]`);
 if(meta)liveSetText(meta,`Всего: ${access.historyGroups?.[group]?.total??total} · Онлайн: ${access.historyGroups?.[group]?.online??onlineCount}`)
 }
 }
+function activeClientKey(stats,proxy){
+ return (stats?.activeClients||[]).filter(item=>item.proxy===proxy).map(item=>item.ip).sort().join('|')
+}
+// Keep controls and open filters intact when a full redraw is deferred.
+function pinLiveClientRows(){
+ for(const group of document.querySelectorAll('.client-group-inner')){
+   const firstOffline=group.querySelector(':scope > .client-row:not(.online)')
+   if(!firstOffline)continue
+   for(const row of group.querySelectorAll(':scope > .client-row:not(.online) ~ .client-row.online')){
+     group.insertBefore(row,firstOffline)
+   }
+ }
+}
 async function refreshStatsLive(force=false){
 const now=Date.now();
 const liveDataTabs=['stats','users','access'];
@@ -181,18 +194,32 @@ state.statsRefreshError='';
 let accessResponse=null;
 if(state.tab==='access'){try{const path=accessApiPath(),id=accessRequest;accessResponse=await api(path);if(id!==accessRequest||path!==accessApiPath()||accessResponse.snapshotId&&statsResponse.snapshotId&&accessResponse.snapshotId!==statsResponse.snapshotId)return}catch(e){state.statsRefreshError='Не удалось обновить доступы: '+(e.message||'ошибка связи')}}
 const s=applyPendingProxyStates(statsResponse);
-const hasFreshAccess=state.tab==='access'&&!!accessResponse&&!document.activeElement?.closest('.access-panel');
+const editingAccess=document.activeElement?.closest('.access-panel input,.access-panel select,.access-panel textarea,.access-panel .client-dropdown')
+const hasFreshAccess=state.tab==='access'&&!!accessResponse&&!editingAccess;
 if(hasFreshAccess)state.access=accessResponse;
 const accessStructureChanged=state.tab==='access'&&previousAccessSignature!==accessStructureSignature(state.access);
 const shouldRender=state.tab==='users'&&usersNeedFullRender(previous,s);
-state.stats=s;state.connectUrl=s.connectUrl||state.connectUrl;updateDomainButton();syncPagedClientRows(s);
-if(shouldRender&&!document.activeElement?.closest('.client-groups')){renderUsersFromState();return}
+state.stats=s;state.connectUrl=s.connectUrl||state.connectUrl;updateDomainButton();
+if(state.tab==='users'&&!document.activeElement?.closest('.client-groups input,.client-groups select,.client-groups .client-dropdown')){
+ const proxy=activeStatsProxy()?.username
+ const pages=state.clientPages[proxy],key=activeClientKey(s,proxy)
+ // A newly connected IP may have been outside the current page.
+ if(proxy && (pages?.favorite?.activeKey!==key || pages?.regular?.activeKey!==key)){
+   await loadActiveStatsClientPages(false,false)
+   if(state.tab!=='users'||state.activeStatsProxy!==proxy||state.stats!==s)return
+   renderUsersFromState()
+   return
+ }
+ if(shouldRender){renderUsersFromState();return}
+}
+if(state.tab==='users')syncPagedClientRows(s);
 updateStatsLiveDom(s);updateLiveClientDurations(s,hasFreshAccess?state.access:null);
 if(state.tab==='access'){
 if(hasFreshAccess)updateAccessLiveDom(s,state.access);
 else updateLiveStat('accessOnline',(s?.proxies||[]).reduce((total,proxy)=>total+Number(proxy.online||0),0),'good');
-if(accessStructureChanged&&!document.activeElement?.closest('.access-panel'))renderAccessFromState();
+if(accessStructureChanged&&!editingAccess)renderAccessFromState();
 }else if(state.tab==='users')scheduleStatsPanelAlign();
+if(state.tab==='users'||state.tab==='access')pinLiveClientRows();
 }catch(e){state.statsRefreshError=e.message||'ошибка связи';updateTopService(state.stats)}finally{state.statsLiveBusy=false}
 }
 const refreshStatsLiveCore=refreshStatsLive;refreshStatsLive=async function(force=false){if(state.proxyMutationBusy)return;return refreshStatsLiveCore(force)};
@@ -215,8 +242,8 @@ const rawClients=proxy.clients||[];
 const favoritesRaw=rawClients.filter(c=>c.favorite);
 const regularRaw=rawClients.filter(c=>!c.favorite);
 const pages=state.clientPages?.[proxy.username]||{},favoritePage=pages.favorite,regularPage=pages.regular;
-const favorites=favoritePage?favoritePage.items:sortedClients(filteredClients(favoritesRaw,'favorite'),'favorite');
-const regular=regularPage?regularPage.items:sortedClients(filteredClients(regularRaw,'regular'),'regular');
+const favorites=favoritePage?[...favoritePage.items].sort(onlineFirst):sortedClients(filteredClients(favoritesRaw,'favorite'),'favorite');
+const regular=regularPage?[...regularPage.items].sort(onlineFirst):sortedClients(filteredClients(regularRaw,'regular'),'regular');
 const total=Number(proxy.clientCount??rawClients.length);
 const favoriteTotal=Number(proxy.favoriteClientCount??favoritesRaw.length);
 const regularTotal=Number(proxy.regularClientCount??Math.max(0,total-favoriteTotal));
@@ -231,13 +258,14 @@ return '<div class="client-groups" style="'+esc(clientGridStyle())+'">'+favorite
 
 
 async function loadStatsClientPage(proxyName,cls,page=1,redraw=true){
+const activeKey=activeClientKey(state.stats,proxyName)
 const requestKey=proxyName+'|'+cls,requestId=Number(state.clientPageRequests[requestKey]||0)+1;state.clientPageRequests[requestKey]=requestId;const control=clientGroupControl(cls),params=new URLSearchParams({proxy:proxyName,group:cls,page:String(page),q:control.quickSearch||'',status:control.statusFilter||'all',sort:control.sortMode||'activeSince',dir:control.sortDir||'desc'});
 Object.entries(control.filters||{}).forEach(([key,value])=>params.set('filter_'+key,String(value||'')));
 if(redraw&&state.clientPages[proxyName]?.[cls]?.snapshotId)params.set('snapshotId',state.clientPages[proxyName][cls].snapshotId)
 let result
 try{result=await api('/api/stats/clients?'+params.toString())}
 catch(e){if(e.status===409&&confirm('Данные изменились. Обновить результаты?'))return reloadFilteredStatsClientPages();throw e}
-if(state.clientPageRequests[requestKey]!==requestId)return result;if(!state.clientPages[proxyName])state.clientPages[proxyName]={};state.clientPages[proxyName][cls]=result;
+if(state.clientPageRequests[requestKey]!==requestId)return result;if(!state.clientPages[proxyName])state.clientPages[proxyName]={};state.clientPages[proxyName][cls]={...result,activeKey};
 if(redraw&&state.tab==='users'&&state.activeStatsProxy===proxyName)renderUsersFromState();
 return result
 }
@@ -492,7 +520,7 @@ return '<div class="bot-cleanup-controls"><label class="bot-cleanup-toggle" titl
 function accessPanelCaption(subtitle,count){return `<div class="access-panel-caption"><span>${esc(subtitle)}</span><span class="counter">${esc(count)}</span></div>`}
 function accessProxyFilterHead(scope,index){return clientTextFilterHead('proxy','Прокси',index,scope,'access')}
 function accessSortControls(scope){return `${clientFilterToolbar(scope)}<div class="client-sortbar access-client-sortbar">${(state.accessClientColumnOrder||accessClientColumnKeys).map((key,index)=>key==='proxy'?accessProxyFilterHead(scope,index):clientColumnHead(key,index,scope,'access')).join('')}</div>`}
-function accessTableMarkup(items,scope,emptyText){const visible=['accessAllowed','accessBlocked'].includes(scope)?sortedClients(filteredClients(items,scope),scope):items;const rows=visible.length?visible.map(accessHistoryRow).join(''):`<div class="client-empty">${esc(items.length?'Нет строк с выбранными фильтрами':emptyText)}</div>`;return `<div class="access-client-table"><div class="client-groups access-client-groups" style="${esc(accessClientGridStyle())}"><section class="client-group"><div class="client-group-inner">${accessSortControls(scope)}${rows}${groupPagination(cls)}</div></section></div></div>`}
+function accessTableMarkup(items,scope,emptyText){const visible=['accessAllowed','accessBlocked'].includes(scope)?sortedClients(filteredClients(items,scope),scope):items;const rows=visible.length?visible.map(accessHistoryRow).join(''):`<div class="client-empty">${esc(items.length?'Нет строк с выбранными фильтрами':emptyText)}</div>`;return `<div class="access-client-table"><div class="client-groups access-client-groups" style="${esc(accessClientGridStyle())}"><section class="client-group"><div class="client-group-inner">${accessSortControls(scope)}${rows}</div></section></div></div>`}
 function accessHistoryGroup(title,items,cls,scope,emptyText,total=items.length,online=items.filter(item=>item.online).length){const proxy={username:'access-history'};const key=clientGroupKey(proxy,cls);const collapsed=isClientGroupCollapsed(proxy,cls);const visible=['accessAllowed','accessBlocked'].includes(scope)?sortedClients(filteredClients(items,scope),scope):items;const rows=visible.length?visible.map(accessHistoryRow).join(''):`<div class="client-empty">${esc(items.length?'Нет пользователей с выбранными фильтрами':emptyText)}</div>`;return `<section class="client-group ${cls} ${collapsed?'collapsed':''}" data-client-group="${esc(key)}"><button class="client-group-title ${cls}" data-client-group-toggle="${esc(key)}" type="button" aria-expanded="${collapsed?'false':'true'}"><span class="client-group-indicator"></span><span>${esc(title)}</span><span class="client-group-meta" data-live-access-group="${esc(cls)}">Всего: ${esc(total)} · Онлайн: ${esc(online)}</span></button><div class="client-group-wrap ${collapsed?'':'open'}"><div class="client-group-inner">${accessSortControls(scope)}${rows}${groupPagination(cls)}</div></div></section>`}
 function accessGroupedHistoryPanel(items,a){
 const enriched=accessTableItems(items);
@@ -554,70 +582,6 @@ bindClientGridControls(()=>{if(!['favorites','history'].includes(state.accessTab
 function historyParams(scope){
  const g=clientGroupControl(scope)
  return {q:g.quickSearch,status:g.statusFilter,sort:g.sortMode,dir:g.sortDir,fields:g.filters}
-}
-function reportPresets(scope){
- try{return new Map(JSON.parse(localStorage.getItem('historyPresets.'+scope)||'[]'))}catch{return new Map()}
-}
-function historyTools(scope){
- if(['accessAllowed','accessBlocked'].includes(scope))return ''
- const options=[...reportPresets(scope).keys()].map(name=>`<option>${esc(name)}</option>`).join('')
- const proxy=scope==='regular'?activeStatsProxy():null
- const unassigned=proxy?`<span title="Байты, которые Telemt учёл, но панель не смогла сопоставить с IP во время опроса. Исторически восстановить это соответствие нельзя.">Не распределено всего: <b data-live-proxy="${esc(proxy.username)}" data-live-proxy-field="unassignedTraffic">${esc(proxy.unassignedTrafficHuman||'0B')}</b></span>`:''
- return `<div class="report-tools" data-report="${esc(scope)}"><select aria-label="Наборы фильтров"><option value="">Наборы фильтров</option>${options}</select>
- <button type="button" class="btn" data-save>Сохранить набор</button><button type="button" class="btn" data-remove-set disabled>Удалить набор</button>
- <button type="button" class="btn" data-export>Скачать CSV</button><span>Трафик по IP указан оценочно</span>${unassigned}</div>`
-}
-function bindHistoryTools(reload){
- document.querySelectorAll('[data-report]').forEach(host=>{
-   const scope=host.dataset.report, presets=reportPresets(scope), select=host.querySelector('select')
-   const save=()=>localStorage.setItem('historyPresets.'+scope,JSON.stringify([...presets]))
-   const selected=()=>{host.querySelector('[data-remove-set]').disabled=!select.value}
-   for(const [name,value] of presets)if(JSON.stringify(value)===JSON.stringify(clientGroupControl(scope)))select.value=name
-   selected()
-   select.onchange=()=>{
-     if(select.value){
-       state.clientGroupControls[scope]=normalizeClientGroupControl(presets.get(select.value))
-       rememberClientGroupControls()
-       reload()
-     }
-     selected()
-   }
-   host.querySelector('[data-save]').onclick=()=>{
-     const name=prompt('Название набора фильтров')?.trim()
-     if(!name)return
-     if(!presets.has(name))select.add(new Option(name,name))
-     presets.set(name,normalizeClientGroupControl(clientGroupControl(scope)))
-     save()
-     select.value=name
-     selected()
-   }
-   host.querySelector('[data-remove-set]').onclick=()=>{
-     if(!select.value)return
-     presets.delete(select.value)
-     select.remove(select.selectedIndex)
-     save()
-     select.value=''
-     selected()
-   }
-   host.querySelector('[data-export]').onclick=async()=>{
-     const users=scope==='regular'||scope==='favorite', proxy=users?state.activeStatsProxy:''
-     const group=users?scope:scope==='accessHistoryRegular'?'regular':'favorite'
-     const page=users?state.clientPages[proxy]?.[group]:state.access?.historyGroups?.[group]
-     const count=page?.total??state.access?.historyVisibleTotal??0
-     const snapshotId=page?.snapshotId??state.access?.snapshotId
-     const data={...historyParams(scope),proxy,group,snapshotId}
-     if(!count)return notify('Нет совпадений по заданным фильтрам')
-     if(!await richConfirmDialog('Скачать CSV?',`Строк в выгрузке: ${count}. Файл содержит IP-адреса и оценочный трафик за всё время.`,'Скачать'))return
-     try{
-       const file=await api('/api/history/export',{method:'POST',body:JSON.stringify(data)})
-       const a=document.createElement('a')
-       a.href=URL.createObjectURL(file)
-       a.download='history.csv'
-       a.click()
-       setTimeout(()=>URL.revokeObjectURL(a.href),30000)
-     }catch(e){if(e.status===409&&confirm('Данные изменились. Обновить результаты?'))reload();else notify(e.message,'bad')}
-   }
- })
 }
 function accessApiPath(){
  const favorite=state.accessTab==='favorites', grouped=state.accessTab==='history'
