@@ -257,6 +257,12 @@ def fmt_duration(seconds):
         return f"{hours}ч {minutes}м"
     return f"{minutes}м"
 
+def _format_client_traffic(item):
+    for field in ("dayTraffic", "weekTraffic", "monthTraffic", "totalTraffic"):
+        item[field + "Human"] = fmt_bytes(item[field])
+    return item
+
+
 def proxy_client_rows(active_by_user):
     """Keep summary counters global, but materialize only the preview per proxy."""
     from history import prepare_history
@@ -282,7 +288,7 @@ def proxy_client_rows(active_by_user):
         """):
             proxy = row["proxy"]
             by_proxy[proxy] = dict(row)
-            previews[proxy] = [dict(r) for r in conn.execute(
+            previews[proxy] = [_format_client_traffic(dict(r)) for r in conn.execute(
                 "SELECT * FROM history_rows WHERE proxy=? ORDER BY lastSeen DESC,ip LIMIT 100", (proxy,))]
     summary["byProxy"] = by_proxy
     return previews, summary
@@ -299,8 +305,7 @@ def proxy_client_page(proxy, group="regular", page=1, filters=None):
     selected = result["items"]
     for item in selected:
         item["totalTime"] = fmt_duration(item["totalSeconds"])
-        item["totalTrafficHuman"] = fmt_bytes(item["totalTraffic"])
-        item["dayTrafficHuman"] = fmt_bytes(item["dayTraffic"])
+        _format_client_traffic(item)
     ips = [item["ip"] for item in selected]
     if ips:
         placeholders = ",".join("?" for _ in ips)
