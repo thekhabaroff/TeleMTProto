@@ -601,11 +601,14 @@ def update_proxy_client_sessions(
             conn.execute(
                 """
                 UPDATE proxy_clients
-                SET zero_since=CASE WHEN COALESCE(first_seen,0)>0 THEN first_seen ELSE ? END
+                SET zero_since=?
                 WHERE COALESCE(traffic_bytes,0)=0 AND COALESCE(zero_since,0)=0
                 """,
                 (now,),
             )
+            for proxy in active_by_user:
+                if proxy not in (user_octets or {}):
+                    conn.execute("UPDATE proxy_clients SET zero_since=0 WHERE proxy=? AND COALESCE(traffic_bytes,0)=0", (proxy,))
             ignored_pairs = {
                 (row["proxy"], row["ip"])
                 for row in conn.execute("SELECT proxy,ip FROM ignored_clients").fetchall()

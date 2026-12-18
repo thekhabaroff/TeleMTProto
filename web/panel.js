@@ -278,7 +278,7 @@ const lines=[
 ['Готовность', describe(d.ready)+(d.reason&&d.reason!==d.ready?' · '+describe(d.reason):'')],
 ['Последняя проверка', date(d.checkedAt)],['Последняя готовность',date(d.lastSuccessAt)],
 ['Общая пауза',d.paused?'да':'нет'],['Конфигурация',describe(d.config)],
-['Маршрут',describe(d.route)],['Данные по DC',d.dcAvailable?'доступны':'недоступны'],
+['Маршрут',describe(d.route)],['Данные по DC',d.route==='direct'?'не применяются':d.dcAvailable?'доступны':'недоступны'],
 ['Фильтр',describe(d.filter)],['Caddy',describe(d.caddy)],['Сертификат до',date(d.certificateExpiresAt)],
 ['Пользователи',source('users')],['Метрики',source('metrics')],
 ['IP / пары ключ и IP / соединения',d.sampledAt?[d.active,d.activePairs,d.activeConnections].join(' / '):'нет данных']

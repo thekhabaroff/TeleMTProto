@@ -58,7 +58,7 @@ def _memory() -> tuple[int, int] | None:
 
 def _disk() -> tuple[int, int] | None:
     # The panel's bind-mounted project directory points to the host filesystem.
-    project_mount = Path("/opt/mtproto")
+    project_mount = Path("/opt/mtproto/telemt")
     path = project_mount if project_mount.is_dir() else Path(__file__).resolve().parent
     try:
         usage = shutil.disk_usage(path)

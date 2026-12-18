@@ -1451,3 +1451,8 @@ body,.shell{background:var(--bg)!important;color:var(--text)}
 .report-bars{display:flex;height:120px;border-bottom:1px solid var(--line)}
 .report-bars span{flex:1;background:linear-gradient(to top,var(--cyan) var(--level),transparent var(--level));margin-inline:1px}
 .report-bars span:hover{background-color:color-mix(in srgb,var(--cyan) 12%,transparent)}
+
+/* Keep the table scrollable when the sidebar leaves less room than its columns. */
+@media (min-width:861px) and (max-width:1600px){
+  .client-group-wrap.open .client-group-inner{min-width:0;max-width:100%;overflow-x:auto!important}
+}

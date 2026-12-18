@@ -20,6 +20,11 @@ function bindDailyChart(host, client=null) {
       if (revision !== id) return
       const points = result.points
       if (client) {
+        const params = new URLSearchParams({proxy:client.proxy,group:client.favorite?'favorite':'regular',exactIp:client.ip})
+        const fresh = (await api('/api/stats/clients?'+params)).items[0]
+        if (!fresh) throw new Error('Нет данных для этого IP')
+        client = fresh
+        if (revision !== id) return
         const rows = traffic ? client.trafficSeries : client.onlineSeries
         const values = new Map((rows||[]).map(r=>[r.day, traffic ? r.bytes : r.seconds]))
         for (const point of points) {
@@ -30,7 +35,7 @@ function bindDailyChart(host, client=null) {
       const measured = points.filter(p=>p.value!==null)
       const value = p => {
         if (p.value === null) return 'Нет данных'
-        const text = traffic ? fmtBytesJs(p.value) : p.value.toLocaleString() + (client ? ' с' : ' IP')
+        const text = traffic ? fmtBytesJs(p.value) : client ? fmtDurationJs(p.value) : p.value.toLocaleString() + ' IP'
         return text + (p.partial ? ' *' : '')
       }
       const maximum = Math.max(1,...measured.map(p=>p.value))
@@ -40,7 +45,7 @@ function bindDailyChart(host, client=null) {
       const bars = points.map(p=>`<span title="${esc(p.day+' · '+value(p))}" style="--level:${p.value===null?0:Math.max(1,100*p.value/maximum)}%"></span>`).join('')
       const rows = points.map(p=>`<tr><th scope="row">${esc(p.day)}</th><td>${esc(value(p))}</td></tr>`).join('')
       body.innerHTML = `<div class="report-tools"><strong>${measured.length?esc(summary):'Пока нет измерений'}</strong>
-        <span>${since?'Данные с '+esc(since):'Сбор начнётся с первого измерения'} · * неполные сутки</span></div>
+        <span>${since?'Данные с '+esc(since):'Сбор начнётся с первого измерения'} · ${measured.length} из ${points.length} дней с данными · * неполные сутки</span></div>
         <div class="report-bars" aria-hidden="true">${bars}</div>
         <div class="report-axis"><span>${esc(points[0].day)}</span><output>Пропуск означает отсутствие данных</output><span>${esc(points.at(-1).day)}</span></div>
         <details><summary>Таблица значений</summary><div tabindex="0"><table><thead><tr><th>Дата</th><th>${metrics[metric.selectedIndex]}</th></tr></thead><tbody>${rows}</tbody></table></div></details>`

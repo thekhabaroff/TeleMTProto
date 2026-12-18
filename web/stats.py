@@ -166,10 +166,10 @@ def ignored_client_pairs():
         rows = conn.execute("SELECT proxy,ip FROM ignored_clients").fetchall()
     return {(row["proxy"], row["ip"]) for row in rows}
 
-def purge_zero_traffic_clients(now=None):
+def purge_zero_traffic_clients(now=None, active_by_user=None, user_octets=None):
     now = safe_int(now, int(time.time()))
     enabled, minutes = bot_cleanup_settings()
-    if not enabled:
+    if not enabled or active_by_user is None or user_octets is None:
         return 0
     cutoff = now - minutes * 60
     stale_tombstone_cutoff = now - IGNORED_CLIENT_RETENTION_SECONDS
@@ -178,13 +178,17 @@ def purge_zero_traffic_clients(now=None):
             """
             SELECT pc.proxy, pc.ip
             FROM proxy_clients pc
+            LEFT JOIN seen_ips s ON s.ip=pc.ip
             WHERE COALESCE(pc.traffic_bytes,0)=0
               AND COALESCE(pc.zero_since,0)>0
               AND pc.zero_since<=?
+              AND COALESCE(pc.favorite,0)=0 AND COALESCE(s.favorite,0)=0
             """,
             (cutoff,),
         ).fetchall()
         removed_ips = set()
+        rows = [row for row in rows if row['proxy'] in user_octets
+                and row['ip'] not in active_by_user.get(row['proxy'], [])]
         for row in rows:
             proxy, ip = row["proxy"], row["ip"]
             conn.execute(
@@ -199,41 +203,6 @@ def purge_zero_traffic_clients(now=None):
             conn.execute("DELETE FROM proxy_clients WHERE proxy=? AND ip=?", (proxy, ip))
             removed_ips.add(ip)
 
-        # Older zero-traffic entries can survive only in seen_ips after their
-        # per-proxy row has already disappeared.  Tombstone them for every
-        # enabled proxy so Telemt's recent-IP cache cannot add them back.
-        orphan_rows = conn.execute(
-            """
-            SELECT s.ip
-            FROM seen_ips s
-            WHERE COALESCE(NULLIF(s.first_seen,0),s.last_seen,0)<=?
-              AND NOT EXISTS (
-                  SELECT 1 FROM proxy_clients pc WHERE pc.ip=s.ip
-              )
-            """,
-            (cutoff,),
-        ).fetchall()
-        orphan_rows = [row for row in orphan_rows if row["ip"] not in removed_ips]
-        enabled_proxies = [
-            row["username"]
-            for row in conn.execute("SELECT username FROM mt_users WHERE enabled=1").fetchall()
-        ]
-        if not enabled_proxies:
-            enabled_proxies = [
-                row["proxy"]
-                for row in conn.execute("SELECT DISTINCT proxy FROM proxy_clients WHERE proxy<>''").fetchall()
-            ]
-        for row in orphan_rows:
-            ip = row["ip"]
-            for proxy in enabled_proxies:
-                conn.execute(
-                    """
-                    INSERT INTO ignored_clients(proxy,ip,ignored_at) VALUES(?,?,?)
-                    ON CONFLICT(proxy,ip) DO UPDATE SET ignored_at=excluded.ignored_at
-                    """,
-                    (proxy, ip, now),
-                )
-            removed_ips.add(ip)
         for ip in removed_ips:
             conn.execute(
                 """
@@ -244,7 +213,7 @@ def purge_zero_traffic_clients(now=None):
                 (ip,),
             )
         conn.execute("DELETE FROM ignored_clients WHERE ignored_at<?", (stale_tombstone_cutoff,))
-    return len(rows) + len(orphan_rows)
+    return len(rows)
 
 def fmt_duration(seconds):
     seconds = safe_int(seconds, 0)
@@ -747,6 +716,8 @@ def stats_payload():
     stale = active_by_user is None
     if stale:
         stat_set("users_gap", "1")
+        with db() as conn:
+            conn.execute("UPDATE proxy_clients SET zero_since=0 WHERE COALESCE(traffic_bytes,0)=0")
         active_by_user, connection_counts, sampled_at = STATS_CACHE.get("good", ({}, {}, None))
         recent_by_user = {}
     else:
@@ -776,7 +747,11 @@ def stats_payload():
         update_proxy_client_sessions(
             active_by_user, recent_by_user, user_octets, process_generation,
         )
-        purge_zero_traffic_clients(payload_ts)
+        with db() as conn:
+            for proxy in active_by_user:
+                if proxy not in (user_octets or {}):
+                    conn.execute("UPDATE proxy_clients SET zero_since=0 WHERE proxy=? AND COALESCE(traffic_bytes,0)=0", (proxy,))
+        purge_zero_traffic_clients(payload_ts, active_by_user, user_octets)
     ignored_pairs = ignored_client_pairs()
     all_active_ips = sorted(
         {
