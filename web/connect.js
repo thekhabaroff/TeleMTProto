@@ -61,3 +61,30 @@ function fitConnectCanvas(viewport, canvas, model, size) {
   canvas.dataset.telemtprotoScale = String(scale)
   return layout
 }
+
+// The desktop design is scaled as a whole. Keep its button usable on phones.
+function fitMobileConnectButton(viewport, canvas, button, indicator, layout, minHeight) {
+  if (!button || !button.offsetWidth || !button.offsetHeight || !layout.scale) return
+  const scale = layout.scale, canvasRect = canvas.getBoundingClientRect()
+  const rect = button.getBoundingClientRect()
+  const oldScale = rect.width / (button.offsetWidth * scale)
+  const factor = Math.min(layout.pageWidth * .9 / button.offsetWidth,
+                          Math.max(oldScale, minHeight / (button.offsetHeight * scale)))
+  const oldCenter = (rect.left + rect.width / 2 - canvasRect.left) / scale
+  const x = Math.max(layout.left, Math.min(layout.left + layout.pageWidth - button.offsetWidth * factor,
+                                        oldCenter - button.offsetWidth * factor / 2))
+  let y = (rect.top - canvasRect.top) / scale
+  if (indicator) {
+    const bar = indicator.getBoundingClientRect()
+    y = Math.max(y, (bar.bottom - canvasRect.top + 8) / scale)
+  }
+  button.style.left = x + 'px'
+  button.style.top = y + 'px'
+  button.style.transformOrigin = 'top left'
+  button.style.transform = 'scale(' + factor + ')'
+  const bottom = y + button.offsetHeight * factor + 8 / scale
+  if (bottom > layout.top + layout.pageHeight) {
+    canvas.style.setProperty('overflow', 'visible', 'important')
+    viewport.style.height = (bottom - layout.top) * scale + 'px'
+  }
+}

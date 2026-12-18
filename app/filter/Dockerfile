@@ -4,6 +4,7 @@ LABEL org.opencontainers.image.title="TeleMTProto filter"
 
 ARG TARGETARCH
 ARG ZAPRET2_VERSION=v1.0.9
+LABEL org.opencontainers.image.version="${ZAPRET2_VERSION}"
 ARG ZAPRET2_SHA256=00144e38f19ad1a82e5671310fcf854f0a27a7af3a17e2038b027336eb8caac6
 
 RUN set -eux; \

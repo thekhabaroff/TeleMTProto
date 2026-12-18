@@ -376,7 +376,8 @@ document.querySelectorAll('[data-server-detail="disk"]').forEach(el=>{el.textCon
 document.querySelectorAll('[data-server-progress="disk"]').forEach(el=>{const used=Number(data.diskPercent);el.style.background=data.diskPercent==null?'':used>=90?'var(--red)':used>=80?'var(--yellow)':''});
 const load=Array.isArray(data.loadAverage)?data.loadAverage:[];set('load1',load.length?serverMetricsNumber(load[0],2):'—');set('load5',load.length?serverMetricsNumber(load[1],2):'—');set('load15',load.length?serverMetricsNumber(load[2],2):'—');
 set('networkRx',serverMetricsRate(data.networkRxBytesPerSecond));set('networkTx',serverMetricsRate(data.networkTxBytesPerSecond));
-const status=document.getElementById('serverMetricsState');if(status){status.textContent=panelText(state.serverMetricsError?'Нет связи':'Обновлено');status.classList.toggle('error',!!state.serverMetricsError);status.classList.toggle('ready',!state.serverMetricsError)}
+const metricsStale=!!state.serverMetricsError||Number(data.sampleAgeSeconds||0)>5;
+const status=document.getElementById('serverMetricsState');if(status){status.textContent=panelText(metricsStale?'Нет связи':'Обновлено');status.classList.toggle('error',metricsStale);status.classList.toggle('ready',!metricsStale)}
 const updated=document.getElementById('serverMetricsUpdated');if(updated)updated.textContent=data.updatedAt?`${panelText('Обновлено')} ${new Date(Number(data.updatedAt)*1000).toLocaleTimeString()}`:'';
 }
 async function refreshServerMetrics(){

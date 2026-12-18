@@ -31,6 +31,7 @@ OLD_MEKO_IMAGE=""
 OLD_FILTER_IMAGE=""
 OLD_MASK_CONTAINER=""
 OLD_MASK_IMAGE=""
+OLD_MASK_IMAGE_REF=""
 OLD_MASK_RUNNING=0
 OLD_FILTER_RUNNING=0
 OLD_FILTER_CONTAINER=""
@@ -227,6 +228,7 @@ for candidate in caddy mtproto-mask; do
         OLD_MASK_CONTAINER="$candidate"
         [[ "$(docker container inspect --format '{{.State.Running}}' "$candidate" 2>/dev/null || true)" == true ]] && OLD_MASK_RUNNING=1
         OLD_MASK_IMAGE="$(docker container inspect --format '{{.Image}}' "$candidate" 2>/dev/null || true)"
+        OLD_MASK_IMAGE_REF="$(docker container inspect --format '{{.Config.Image}}' "$candidate" 2>/dev/null || true)"
     fi
 done
 
@@ -485,6 +487,9 @@ PY
             docker image rm filter:latest >/dev/null 2>&1 || true
         fi
         [[ -z "$OLD_MASK_IMAGE" ]] || docker tag "$OLD_MASK_IMAGE" caddy:latest || rollback_failed=1
+        if [[ -n "$OLD_MASK_IMAGE" && -n "$OLD_MASK_IMAGE_REF" && "$OLD_MASK_IMAGE_REF" != *@* ]]; then
+            docker tag "$OLD_MASK_IMAGE" "$OLD_MASK_IMAGE_REF" || rollback_failed=1
+        fi
 
         if (( OLD_CLI_PRESENT )); then
             ln -sfn "$OLD_CLI_TARGET" /usr/local/bin/mtproto || rollback_failed=1
@@ -555,6 +560,9 @@ PY
             docker image rm filter:latest >/dev/null 2>&1 || true
         fi
         [[ -z "$OLD_MASK_IMAGE" ]] || docker tag "$OLD_MASK_IMAGE" caddy:latest >/dev/null 2>&1
+        if [[ -n "$OLD_MASK_IMAGE" && -n "$OLD_MASK_IMAGE_REF" && "$OLD_MASK_IMAGE_REF" != *@* ]]; then
+            docker tag "$OLD_MASK_IMAGE" "$OLD_MASK_IMAGE_REF" >/dev/null 2>&1
+        fi
         docker image rm "telemtproto:candidate-$STAMP" "telemtproto:rollback-$STAMP" "telemtproto:previous-$STAMP" \
             "filter:rollback-$STAMP" "filter:previous-$STAMP" >/dev/null 2>&1 || true
     fi

@@ -501,12 +501,15 @@ function preparePageCanvas(){
   const width=Number(canvas.dataset.designWidth),height=Number(canvas.dataset.designHeight)
   applySavedContentLayout(canvas,width)
   function fit(){
+    canvas.style.height=height+'px'
+    canvas.style.removeProperty('overflow')
     const indicator=canvas.querySelector('.telemtproto-page-animation .connect-progress')
     const model={width,height,objects:saved.objects,buttonWidth:button?.offsetWidth,buttonHeight:button?.offsetHeight,
       indicator:connectIndicatorBounds(canvas,indicator)}
     const layout=fitConnectCanvas(viewport,canvas,model,{width:document.documentElement.clientWidth,height:window.innerHeight})
     if(button)Object.assign(button.style,{left:layout.button.x+'px',top:layout.button.y+'px',
       transformOrigin:'top left',transform:'scale('+layout.button.scale+')'})
+    if(window.innerWidth<=600)fitMobileConnectButton(viewport,canvas,button,indicator,layout,48)
   }
   fit()
   document.fonts?.ready.then(fit)

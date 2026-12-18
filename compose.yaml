@@ -146,7 +146,7 @@ services:
         max-file: "3"
 
   mtproto-mask:
-    image: caddy:latest
+    image: caddy:2.11.9
     container_name: caddy
     restart: unless-stopped
     network_mode: host

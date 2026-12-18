@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import logging
 import shutil
 import threading
 import time
@@ -10,6 +11,9 @@ from pathlib import Path
 _SAMPLE_LOCK = threading.Lock()
 _LAST_CPU: tuple[int, int, float] | None = None
 _LAST_NETWORK: tuple[str, int, int, float] | None = None
+_METRICS_LOCK = threading.Lock()
+_METRICS_CACHE: dict[str, object] | None = None
+_METRICS_THREAD: threading.Thread | None = None
 
 
 def _cpu_counters() -> tuple[int, int] | None:
@@ -121,7 +125,7 @@ def _load_average() -> tuple[float, float, float] | None:
         return None
 
 
-def server_metrics_payload() -> dict[str, object]:
+def _sample_server_metrics() -> dict[str, object]:
     """Return a fresh point-in-time host snapshot and interval-based rates."""
     global _LAST_CPU, _LAST_NETWORK
 
@@ -178,3 +182,30 @@ def server_metrics_payload() -> dict[str, object]:
         "networkRxBytesPerSecond": network_rx_bps,
         "networkTxBytesPerSecond": network_tx_bps,
     }
+
+
+def _sample_loop():
+    global _METRICS_CACHE
+    while True:
+        time.sleep(1)
+        try:
+            sample = _sample_server_metrics()
+        except Exception:
+            logging.exception('Server metrics collection failed')
+            continue
+        with _METRICS_LOCK:
+            _METRICS_CACHE = sample
+
+
+def server_metrics_payload() -> dict[str, object]:
+    """Share one server-side sampling stream between all open panels."""
+    global _METRICS_CACHE, _METRICS_THREAD
+    with _METRICS_LOCK:
+        if _METRICS_THREAD is None:
+            _METRICS_CACHE = _sample_server_metrics()
+            _METRICS_THREAD = threading.Thread(target=_sample_loop, name='server-metrics', daemon=True)
+            _METRICS_THREAD.start()
+        result = dict(_METRICS_CACHE or {})
+        if result.get('updatedAt'):
+            result['sampleAgeSeconds'] = max(0, time.time() - float(result['updatedAt']))
+        return result

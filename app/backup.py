@@ -21,6 +21,7 @@ DB = 'telemt/mtproto.db'
 FILES = (DB, '.env', 'telemt/config.toml', 'version', 'site/index.html', 'site/connect.html')
 SERVICES = ('telemt', 'filter', 'caddy', 'controller', 'telemtproto')
 KINDS = ('manual', 'change', 'update', 'daily', 'rollback')
+AUTOMATIC_RETENTION = {'change': 20, 'update': 10}
 ID = re.compile(r'snapshot-[0-9a-f]{32}')
 FAILURES = (ValueError, KeyError, TypeError, OSError, sqlite3.Error)
 
@@ -204,7 +205,18 @@ def _snapshot(kind, now=None):
 
 def create_backup(kind='manual'):
     with lock():
-        return _snapshot(kind)
+        return _snapshot_and_rotate(kind)
+
+
+def _snapshot_and_rotate(kind):
+    result = _snapshot(kind)
+    limit = AUTOMATIC_RETENTION.get(kind)
+    if limit and result['valid'] and not result['missing']:
+        complete = [entry for entry in list_backups()['items']
+                    if entry.get('kind') == kind and entry.get('valid') and not entry.get('missing')]
+        for entry in complete[limit:]:
+            shutil.rmtree(_folder(entry['id']))
+    return result
 
 
 def verify_backup(backup_id):
@@ -398,7 +410,7 @@ def main():
             raise ValueError('Отменено')
         return restore_backup(args.id, plan['plan_hash'])
     if args.action == 'pre-update':
-        return _snapshot('update')  # updater owns the lock
+        return _snapshot_and_rotate('update')  # updater owns the lock
     if args.action == 'verify':
         return verify_backup(args.id)
     return list_backups() if args.action == 'list' else create_backup()

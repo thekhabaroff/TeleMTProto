@@ -1456,3 +1456,26 @@ body,.shell{background:var(--bg)!important;color:var(--text)}
 @media (min-width:861px) and (max-width:1600px){
   .client-group-wrap.open .client-group-inner{min-width:0;max-width:100%;overflow-x:auto!important}
 }
+
+.mobile-menu-toggle{display:none!important}
+@media(max-width:860px){
+ .sidebar .mobile-menu-toggle{display:inline-flex!important;align-items:center;justify-content:center;min-height:40px}
+ .sidebar .brand-row{grid-template-columns:44px minmax(0,1fr) auto!important;margin-bottom:0!important}
+ .sidebar .nav{display:none!important}
+ .sidebar.mobile-menu-open .nav{display:block!important}
+}
+
+@media (min-width:1181px) and (max-width:1500px){
+ .admin-card #adminForm .settings-form-grid{grid-template-columns:1fr!important}
+ .admin-card #adminForm .settings-form-grid>.field{grid-template-rows:auto!important}
+}
+@media (min-width:1181px){
+ .session-card .access-cookie-row>.panel-actions{align-items:center!important}
+ .session-card .access-cookie-row .save-btn{height:40px!important;min-height:40px!important;align-self:center!important;white-space:nowrap!important}
+}
+
+.mobile-options-toggle{display:none!important}
+@media(max-width:860px){
+ .interface-section .mobile-options-toggle{display:inline-flex!important;min-height:40px;align-items:center;margin-bottom:8px}
+ .interface-section:not(.mobile-options-open) .interface-elements{display:none!important}
+}

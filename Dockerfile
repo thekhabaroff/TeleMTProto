@@ -1,6 +1,6 @@
-FROM docker:cli AS docker_cli
+FROM docker:29.10.2-cli AS docker_cli
 
-FROM python:latest
+FROM python:3.13.18
 
 LABEL org.opencontainers.image.title="TeleMTProto"
 
