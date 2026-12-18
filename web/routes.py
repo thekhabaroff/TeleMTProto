@@ -96,7 +96,11 @@ import hashlib
 HTML_PAGE = Path(__file__).with_name("index.html").read_text(encoding="utf-8")
 
 ASSETS = {}
-for filename in ['connect.js', 'charts.js', 'preferences.js', 'panel.js', 'tables.js', 'marketing.js', 'panel.css']:
+for filename in (
+    'connect.js', 'charts.js', 'preferences.js', 'panel.js', 'tables.js', 'marketing.js',
+    'panel.css', 'navigation.css', 'statistics.css', 'tables.css', 'access.css',
+    'marketing.css', 'settings.css', 'dialogs.css', 'responsive.css',
+):
     content = Path(__file__).with_name(filename).read_bytes()
     path = "/assets/" + filename
     ASSETS[path] = content

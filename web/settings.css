@@ -1,0 +1,235 @@
+/* Настройки, авторизация и сеансы */
+
+.form-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.form-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; }
+
+.settings { display: grid; gap: 10px; }
+
+.settings-top-grid .form { gap: 9px; }
+
+.admin-card .settings-form-grid { grid-template-columns: 1fr; }
+
+.settings-separator { height: 1px; background: var(--line-soft); margin: 0 0 10px; }
+
+.settings-separator.before-actions { margin: 2px 0 8px; }
+
+.panel-actions { display: flex; justify-content: flex-end; }
+
+.auth-wrap { width: min(420px,100%); }
+
+.auth h1 { font-size: 18px; margin: 0; color: #f3f7fb; text-align: center; }
+
+.auth p { margin: 5px 0 0; color: var(--muted); font-size: 12px; text-align: center; }
+
+.form-error { min-height: 20px; color: var(--red); font-size: 12px; }
+
+.save-btn:disabled { cursor: default; opacity: .95; }
+
+.save-btn.loading:hover { background: #0e3c36; box-shadow: none; transform: none; }
+
+.secret {
+  margin-top: 5px;
+  color: #b9c7d5;
+  font-size: 11px;
+  font-weight: 750;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+.session-item {
+  border: 1px solid rgba(49,59,71,.72);
+  border-radius: 6px;
+  background: #111821;
+  padding: 9px 10px;
+  min-width: 0;
+}
+
+.session-item span { display: block; color: #8793a2; font-size: 10.5px; font-weight: 800; }
+
+.session-item strong {
+  display: block;
+  margin-top: 4px;
+  color: #f0f7fc;
+  font-size: 12px;
+  font-weight: 950;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.save-btn {
+  min-width: 102px;
+  box-shadow: none;
+  transition: background-color .16s ease,border-color .16s ease,color .16s ease,box-shadow .16s ease,transform .12s ease;
+}
+
+.save-btn:active { transform: translateY(0) scale(.98); }
+
+.session-item.access-url { position: relative; padding-right: 42px; }
+
+.session-item.access-url .copy-inline {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.access-cookie-row {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.access-cookie-row .session-item { min-height: 54px; }
+
+.access-cookie-row .panel-actions { align-items: stretch; }
+
+.access-cookie-row .save-btn { height: 100%; min-height: 54px; white-space: nowrap; }
+
+.auth-card {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 22px;
+  box-shadow: 0 14px 34px rgba(0,0,0,.10),inset 0 1px 0 rgba(255,255,255,.026);
+  border-color: color-mix(in srgb,var(--cyan) 18%,transparent);
+  background: linear-gradient(180deg,rgba(23,29,38,.98),rgba(15,21,29,.98));
+}
+
+.auth-brand { display: block; margin-bottom: 18px; text-align: center; }
+
+.save-btn:hover {
+  box-shadow: 0 0 0 1px rgba(0,208,132,.16);
+  transform: translateY(-1px);
+  border-color: var(--cyan);
+  background: var(--theme-button-hover);
+  color: #fff;
+}
+
+.save-btn.loading {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  color: transparent;
+  pointer-events: none;
+}
+
+.save-btn.loading>.btn-spinner {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border: 2px solid color-mix(in srgb,var(--cyan) 25%,transparent);
+  border-top-color: var(--cyan);
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  animation: spin .72s linear infinite;
+}
+
+.auth { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--bg); }
+
+.device-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.device-row>div { min-width: 0; }
+
+.device-row strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.device-row small { color: var(--muted); }
+
+.device-row>span { white-space: nowrap; }
+
+.access-url {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.access-url>span, .access-url>.field-hint { grid-column: 1/-1; }
+
+.access-url-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.access-url-actions { display: flex; align-items: center; gap: 8px; }
+
+.settings-top-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0,1.35fr) minmax(340px,.65fr);
+  align-items: stretch;
+}
+
+.settings-top-grid>.content-panel { height: 100%; min-width: 0; }
+
+.settings-form-grid {
+  display: grid;
+  gap: 12px 10px;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  align-items: start;
+}
+
+.settings-form-grid .field { align-content: start; }
+
+.privacy-settings-card { margin-top: 10px; }
+
+.privacy-settings-card .panel-header { margin-bottom: 8px; }
+
+.privacy-toggle-control {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--row);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.privacy-toggle-control input { width: 16px; height: 16px; accent-color: var(--cyan); }
+
+.privacy-settings-note { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.55; }
+
+.admin-card #adminForm .settings-form-grid>.field {
+  grid-template-rows: minmax(14px,auto) auto minmax(14px,auto);
+  align-content: start;
+}
+
+.session-card .access-cookie-row { grid-template-columns: minmax(0,1fr) 180px; }
+
+.session-card .access-cookie-row>.session-item.access-url { padding-right: 10px; }
+
+.session-card .access-cookie-row .access-url-actions { justify-self: end; gap: 7px; }
+
+.session-card .access-cookie-row .access-url-actions .copy-inline {
+  position: static;
+  right: auto;
+  top: auto;
+  transform: none;
+}
+
+.session-card .access-cookie-row>.panel-actions { align-self: stretch; align-items: stretch; }
+
+.session-card .access-cookie-row .save-btn {
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  align-self: stretch;
+  white-space: normal;
+}

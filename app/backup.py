@@ -3,6 +3,7 @@ import argparse
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone, timedelta
 import fcntl
+import gzip
 import hashlib
 import json
 import os
@@ -11,8 +12,10 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import tarfile
 import tempfile
 import uuid
+import zlib
 
 BASE_DIR = Path('/opt/mtproto')
 SITE = Path('/var/www/html')
@@ -219,6 +222,104 @@ def _snapshot_and_rotate(kind):
     return result
 
 
+MIGRATION = re.compile(r'structure-migration-([0-9]{8}T[0-9]{6}Z)-[1-9][0-9]*')
+MIGRATION_KEEP = 5
+
+
+def _complete_migration(folder):
+    """Recognize automatic backups without extracting any archive members."""
+    if not _safe(folder).is_dir() or folder.is_mount():
+        return False
+    entries = {item.name for item in folder.iterdir()}
+    dirs = {'legacy-root', 'caddy-data', 'caddy-config', 'telemt'}
+    files = {'.env', 'project-before.tar.gz', 'database-before.sqlite'}
+    if not (files | dirs) <= entries or entries - files - dirs - {
+        'host-config', 'www-index-before.html', '.completed', 'login.headers', 'panel.html'
+    }:
+        return False
+    # Moved files may be the only copy of a retired service or local customization.
+    for name in dirs | (entries & {'host-config'}):
+        child = _safe(folder / name)
+        if not child.is_dir() or (not name.startswith('caddy-') and any(child.iterdir())):
+            return False
+    for name in entries - dirs - {'host-config'}:
+        file = _safe(folder / name)
+        if not file.is_file() or not file.stat().st_size:
+            return False
+    if '.completed' in entries:
+        if (folder / '.completed').read_text().strip() != folder.name:
+            return False
+    elif {'host-config', 'login.headers', 'panel.html'} <= entries:
+        # Legacy versions created host-config only after COMMITTED=1.
+        with (folder / 'login.headers').open('rb') as headers, (folder / 'panel.html').open('rb') as page:
+            if b' 302' not in headers.readline(128) or b'<title>mtproto proxy</title>' not in page.read(4096).lower():
+                return False
+    else:
+        return False
+    with gzip.open(folder / 'project-before.tar.gz', 'rb') as stream:
+        with tarfile.open(fileobj=stream, mode='r|') as archive:
+            members = {member.name.removeprefix('./') for member in archive if member.isfile() and member.size}
+        # Tar may stop at its end marker before gzip validates the checksum.
+        while stream.read(1024 * 1024):
+            pass
+    if not {'.env', 'app/update.sh'} <= members or not members & {'compose', 'compose.yaml', 'docker-compose.yml'}:
+        return False
+    uri = (folder / 'database-before.sqlite').as_uri() + '?mode=ro&immutable=1'
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        return (db.execute('PRAGMA quick_check').fetchall() == [('ok',)]
+                and bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mt_users'").fetchone()))
+
+
+def _ordinary_tree(directory):
+    for child in directory.iterdir():
+        if child.is_symlink() or child.is_mount():
+            return False
+        if child.is_dir():
+            if not _ordinary_tree(child):
+                return False
+        elif not child.is_file() or child.stat().st_nlink != 1:
+            return False
+    return True
+
+
+def rotate_migrations(current):
+    """Run after commit, under update.sh's exclusive backup lock."""
+    root = _root()
+    match = MIGRATION.fullmatch(current or '')
+    if not match or (root / '.restore').exists() or not _safe(root / current / '.completed').is_file():
+        raise ValueError('Ротация требует завершённого обновления')
+    # is_mount() alone misses bind mounts on the same filesystem.
+    mountinfo = Path('/proc/self/mountinfo')
+    mounted = set()
+    if mountinfo.exists():
+        for line in mountinfo.read_bytes().splitlines():
+            target = Path(os.fsdecode(line.split()[4]))
+            if root in target.parents:
+                mounted.add(target.relative_to(root).parts[0])
+    if current in mounted:
+        raise ValueError('В текущей копии есть точка монтирования')
+    datetime.strptime(match[1], '%Y%m%dT%H%M%SZ')
+    if not _complete_migration(root / current) or not _ordinary_tree(root / current):
+        raise ValueError('Текущая копия неполна, прежние каталоги сохранены')
+    kept, removed = 1, 0
+    for folder in sorted(root.iterdir(), reverse=True):
+        stamp = MIGRATION.fullmatch(folder.name)
+        if not stamp or stamp[1] >= match[1] or folder.name in mounted:
+            continue
+        try:
+            datetime.strptime(stamp[1], '%Y%m%dT%H%M%SZ')
+            if not _complete_migration(folder) or not _ordinary_tree(folder):
+                continue
+        except (*FAILURES, tarfile.TarError, EOFError, zlib.error):
+            continue
+        if kept < MIGRATION_KEEP:
+            kept += 1
+        else:
+            shutil.rmtree(folder)
+            removed += 1
+    return dict(removed=removed)
+
+
 def verify_backup(backup_id):
     with lock():
         folder = _folder(backup_id)
@@ -393,7 +494,7 @@ def restore_backup(backup_id, plan_hash):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['create', 'list', 'verify', 'restore', 'pre-update'])
+    parser.add_argument('action', choices=['create', 'list', 'verify', 'restore', 'pre-update', 'rotate-migrations'])
     parser.add_argument('id', nargs='?')
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--recover', action='store_true')
@@ -409,6 +510,11 @@ def main():
         if input('Для остановки сервисов и замены данных введите ID копии: ') != args.id:
             raise ValueError('Отменено')
         return restore_backup(args.id, plan['plan_hash'])
+    if args.action == 'rotate-migrations':
+        if not os.path.samestat(os.fstat(9), _safe(_root() / '.lock').stat()):
+            raise ValueError('Не найдена блокировка обновления')
+        fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return rotate_migrations(args.id)
     if args.action == 'pre-update':
         return _snapshot_and_rotate('update')  # updater owns the lock
     if args.action == 'verify':
@@ -422,5 +528,5 @@ if __name__ == '__main__':
         print(json.dumps(result, ensure_ascii=False, indent=2))
         if result.get('valid') is False:
             raise SystemExit(1)
-    except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError, tarfile.TarError, EOFError, zlib.error) as exc:
         raise SystemExit('Операция прервана. ' + str(exc)) from exc

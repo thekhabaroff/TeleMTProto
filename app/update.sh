@@ -75,6 +75,8 @@ for rel in \
     web/connect.js web/client.py web/diagnostics.py \
     web/history.py web/policy.py web/limits.py \
     web/marketing.js web/notifications.py web/panel.css \
+    web/navigation.css web/statistics.css web/tables.css web/access.css \
+    web/marketing.css web/settings.css web/dialogs.css web/responsive.css \
     web/panel.js web/preferences.js web/series.py \
     web/tables.js \
     web/server.py web/control.py web/config.py web/database.py web/auth.py web/telemt.py web/stats.py \
@@ -311,7 +313,8 @@ fi
 if [[ -f "$BASE_DIR/telemt/mtproto.db" && -f "$BASE_DIR/app/backup.py" ]]; then
     python3 "$BASE_DIR/app/backup.py" pre-update
 fi
-install -d -m 0700 "$BACKUP_DIR" "$BACKUP_DIR/legacy-root" "$BACKUP_DIR/caddy-data" "$BACKUP_DIR/caddy-config" "$BACKUP_DIR/telemt"
+mkdir -m 0700 -- "$BACKUP_DIR"
+install -d -m 0700 "$BACKUP_DIR/legacy-root" "$BACKUP_DIR/caddy-data" "$BACKUP_DIR/caddy-config" "$BACKUP_DIR/telemt"
 cp -p -- "$BASE_DIR/.env" "$BACKUP_DIR/.env"
 chmod 0600 "$BACKUP_DIR/.env"
 if (( COVER_TARGET_EXISTED )); then
@@ -595,7 +598,7 @@ if (( OLD_CONTROLLER_RUNNING )); then
 fi
 
 echo "Сохраняю SQLite и переношу рабочую копию в telemt/..."
-python3 - "$BASE_DIR" "$BACKUP_DIR" <<'PY'
+DB_SOURCE_REL="$(python3 - "$BASE_DIR" "$BACKUP_DIR" <<'PY'
 from pathlib import Path
 import os, sqlite3, sys
 base, backup = map(Path, sys.argv[1:3])
@@ -635,12 +638,9 @@ if source_path != target:
     os.replace(temporary, target)
 os.chmod(target, 0o600)
 os.chmod(target.parent, 0o700)
-(base / "backups" / "current-db-source").write_text(str(source_path.relative_to(base)), encoding="utf-8")
-os.chmod(base / "backups" / "current-db-source", 0o600)
 print(str(source_path.relative_to(base)))
 PY
-
-DB_SOURCE_REL="$(cat "$BASE_DIR/backups/current-db-source" 2>/dev/null || true)"
+)"
 
 echo "Переношу файлы без замены .env, базы и конфигурации Telemt..."
 python3 - "$PACKAGE_ROOT" "$BASE_DIR" <<'PY'
@@ -958,6 +958,9 @@ panel_code="$(curl --silent --show-error --fail --max-time 8 \
 [[ "$panel_code" == 200 ]]
 grep -qi '<title>MTProto Proxy</title>' "$panel_body"
 
+# Do not retain the authentication cookie in the backup.
+rm -f -- "$login_headers" "$panel_body"
+
 docker exec controller python3 -c 'import control,sys; sys.exit(0 if control.verify_runtime() else 1)' || {
     echo "Не подтверждены готовность Telemt, состояния ключей и доступ к панели." >&2
     false
@@ -1101,5 +1104,8 @@ fi
 if [[ -n "$OLD_CADDY_CONFIG_VOLUME" && "$OLD_CADDY_CONFIG_VOLUME" != "$OLD_CADDY_DATA_VOLUME" ]]; then
     docker volume rm "$OLD_CADDY_CONFIG_VOLUME" >/dev/null 2>&1 || true
 fi
-rm -f -- "$BACKUP_DIR/current-db-source"
+if ! printf '%s\n' "${BACKUP_DIR##*/}" > "$BACKUP_DIR/.completed" \
+    || ! python3 "$BASE_DIR/app/backup.py" rotate-migrations "${BACKUP_DIR##*/}"; then
+    echo "Обновление установлено. Ротация резервных каталогов не завершена." >&2
+fi
 echo "Структура TeleMTProto перенесена. Резервная копия: $BACKUP_DIR"

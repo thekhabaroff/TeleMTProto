@@ -63,6 +63,14 @@ for required in \
     "$PACKAGE_ROOT/web/marketing.js" \
     "$PACKAGE_ROOT/web/notifications.py" \
     "$PACKAGE_ROOT/web/panel.css" \
+    "$PACKAGE_ROOT/web/navigation.css" \
+    "$PACKAGE_ROOT/web/statistics.css" \
+    "$PACKAGE_ROOT/web/tables.css" \
+    "$PACKAGE_ROOT/web/access.css" \
+    "$PACKAGE_ROOT/web/marketing.css" \
+    "$PACKAGE_ROOT/web/settings.css" \
+    "$PACKAGE_ROOT/web/dialogs.css" \
+    "$PACKAGE_ROOT/web/responsive.css" \
     "$PACKAGE_ROOT/web/panel.js" \
     "$PACKAGE_ROOT/web/preferences.js" \
     "$PACKAGE_ROOT/web/series.py" \

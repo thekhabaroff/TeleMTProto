@@ -138,6 +138,8 @@ def safe_extract(archive: Path, output: Path, sha: str) -> None:
         "web/connect.js", "web/client.py", "web/diagnostics.py",
         "web/history.py", "web/policy.py", "web/limits.py",
         "web/marketing.js", "web/notifications.py", "web/panel.css",
+        "web/navigation.css", "web/statistics.css", "web/tables.css", "web/access.css",
+        "web/marketing.css", "web/settings.css", "web/dialogs.css", "web/responsive.css",
         "web/panel.js", "web/preferences.js", "web/series.py",
         "web/tables.js",
         "web/server.py", "web/control.py",
